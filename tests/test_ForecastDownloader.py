@@ -114,8 +114,7 @@ def test_get_links_filters_correctly(html_content, downloader):
         suffix=".grib2.bz2",
         exclude_pattern=["_000_", "_1000_"],
         include_pattern=["relhum", formatted_date],
-        min_timestep=0,
-        max_timestep=20)
+        timesteps=list(range(21)))
     
     # get_links returns the result of advanced filter
     assert links == full_urls
@@ -140,8 +139,7 @@ def test_get_links_no_filtering(html_content, downloader):
         exclude_pattern=None,
         additional_patterns=None,
         skip_time_step_filtering_variables=None,
-        min_timestep=None,
-        max_timestep=None,)
+        timesteps=None,)
 
     assert len(links) == 1078
 

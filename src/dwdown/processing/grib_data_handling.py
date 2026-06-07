@@ -197,8 +197,7 @@ class GribFileManager:
             self,
             prefix: str | None = None,
             suffix: str | None = None,
-            min_timestep: str | int | None = None,
-            max_timestep: str | int | None = None,
+            timesteps: list[int] | None = None,
             include_pattern: list[str] | None = None,
             exclude_pattern: list[str] | None = None,
             additional_patterns: dict | None = None,
@@ -210,8 +209,9 @@ class GribFileManager:
 
         :param prefix: Files must start with this string.
         :param suffix: Files must end with this string.
-        :param min_timestep: Minimum timestep for filtering.
-        :param max_timestep: Maximum timestep for filtering.
+        :param timesteps: Explicit list of integer timesteps to include (e.g.
+         ``[0, 1, 2, ..., 78, 81, 84, ..., 180]``). Pass None to skip
+         timestep filtering entirely.
         :param include_pattern: Patterns to include in filenames.
         :param exclude_pattern: Patterns to exclude from filenames.
         :param additional_patterns: Additional patterns for filtering.
@@ -220,10 +220,7 @@ class GribFileManager:
         :param variables: Variables to filter by.
         :return: List of filenames.
         """
-        timesteps = self._datehandler._process_timesteps(
-            min_timestep=min_timestep,
-            max_timestep=max_timestep
-        )
+        timestep_strings = self._datehandler._format_timesteps(timesteps)
 
         filenames = self._filehandler._search_directory(self.files_path)
         filenames = self._utilities._flatten_list(filenames)
@@ -235,7 +232,7 @@ class GribFileManager:
             include_pattern=include_pattern,
             exclude_pattern=exclude_pattern,
             skip_time_step_filtering_variables=skip_time_step_filtering_variables,
-            timesteps=timesteps
+            timesteps=timestep_strings
         )
 
         filtered_files = self._filehandler._advanced_filename_filter(

@@ -67,25 +67,35 @@ class TestOSUploader:
 
     def test_build_upload_list_skips_existing(self, uploader):
         local_files = {"uploads/f1.csv": "hash1"}
-        existing_remote = {"f1.csv": "hash1"}
-        
-        uploader._oshandler._verify_file_integrity.return_value = True
-        
-        upload_list = uploader._build_upload_list(local_files, "prefix/", existing_remote)
+        existing_remote = {"f1.csv": ("hash1", 42)}  # (etag, size) tuple
+
+        with patch("os.path.getsize", return_value=42):
+            upload_list = uploader._build_upload_list(local_files, "prefix/", existing_remote)
         assert len(upload_list) == 0
 
+    def test_build_upload_list_size_mismatch_not_skipped(self, uploader):
+        # ETag matches but size differs — must NOT skip
+        local_files = {"uploads/f1.csv": "hash1"}
+        existing_remote = {"f1.csv": ("hash1", 99)}
+
+        with patch("os.path.getsize", return_value=42):
+            upload_list = uploader._build_upload_list(local_files, "prefix/", existing_remote)
+        assert len(upload_list) == 1
+
     def test_upload_file(self, uploader):
-        # Mock the client directly on the uploader instance
         uploader._client.fput_object = MagicMock()
         uploader._client.stat_object = MagicMock()
         mock_stat = MagicMock()
         mock_stat.etag = "hash1"
+        mock_stat.size = 42
         uploader._client.stat_object.return_value = mock_stat
-        
+        uploader._oshandler._verify_file_integrity.return_value = True
+
         result = uploader._upload_file("local/f1.csv", "remote/f1.csv", "hash1")
-        
+
         uploader._client.fput_object.assert_called_with(
-            "bucket", "remote/f1.csv", "local/f1.csv"
+            "bucket", "remote/f1.csv", "local/f1.csv",
+            part_size=uploader._oshandler.PART_SIZE,
         )
         assert result is True
 
@@ -95,11 +105,11 @@ class TestOSUploader:
         uploader._utilities._flatten_list.return_value = ["uploads/f1.csv"]
         
         uploader._datehandler = MagicMock()
-        uploader._datehandler._process_timesteps.return_value = None
+        uploader._datehandler._format_timesteps.return_value = None
         
         uploader._filehandler._simple_filename_filter.return_value = ["uploads/f1.csv"]
         uploader._filehandler._advanced_filename_filter.return_value = ["uploads/f1.csv"]
-        uploader._filehandler._calculate_md5.return_value = "hash1"
+        uploader._oshandler._compute_s3_etag.return_value = "hash1"
         
         uploader._oshandler._fetch_existing_files.return_value = {}
         
@@ -136,10 +146,10 @@ class TestOSUploader:
         uploader._utilities = MagicMock()
         uploader._filehandler._search_directory.return_value = ["uploads/f1.csv"]
         uploader._utilities._flatten_list.return_value = ["uploads/f1.csv"]
-        uploader._datehandler._process_timesteps.return_value = None
+        uploader._datehandler._format_timesteps.return_value = None
         uploader._filehandler._simple_filename_filter.return_value = ["uploads/f1.csv"]
         uploader._filehandler._advanced_filename_filter.return_value = ["uploads/f1.csv"]
-        uploader._filehandler._calculate_md5.return_value = "hash1"
+        uploader._oshandler._compute_s3_etag.return_value = "hash1"
         uploader._oshandler._fetch_existing_files.return_value = {}
         
         # Mock build_upload_list
@@ -177,10 +187,10 @@ class TestOSUploader:
         uploader._utilities = MagicMock()
         uploader._filehandler._search_directory.return_value = ["uploads/f1.csv"]
         uploader._utilities._flatten_list.return_value = ["uploads/f1.csv"]
-        uploader._datehandler._process_timesteps.return_value = None
+        uploader._datehandler._format_timesteps.return_value = None
         uploader._filehandler._simple_filename_filter.return_value = ["uploads/f1.csv"]
         uploader._filehandler._advanced_filename_filter.return_value = ["uploads/f1.csv"]
-        uploader._filehandler._calculate_md5.return_value = "hash1"
+        uploader._oshandler._compute_s3_etag.return_value = "hash1"
         uploader._oshandler._fetch_existing_files.return_value = {}
         
         # Mock build_upload_list

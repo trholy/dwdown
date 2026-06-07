@@ -43,22 +43,25 @@ class TestDateHandler(unittest.TestCase):
         self.assertIn("Skipping invalid date format", str(mock_logger.info.call_args))
 
 
-    def test_process_timesteps_default(self):
-        # Tests _process_timesteps returns default timestep strings from 0 to 48
-        expected = [f"_{str(i).zfill(3)}_" for i in range(49)]
-        self.assertEqual(self.handler._process_timesteps(), expected)
+    def test_format_timesteps_explicit_list(self):
+        result = self.handler._format_timesteps([0, 3, 6])
+        self.assertEqual(result, ["_000_", "_003_", "_006_"])
 
+    def test_format_timesteps_none_returns_none(self):
+        self.assertIsNone(self.handler._format_timesteps(None))
 
-    def test_process_timesteps_custom_range(self):
-        # Tests _process_timesteps returns timestep strings for a custom specified range
-        expected = [f"_{str(i).zfill(3)}_" for i in range(5, 10)]
-        self.assertEqual(self.handler._process_timesteps(5, 9), expected)
+    def test_format_timesteps_unsorted_input(self):
+        result = self.handler._format_timesteps([81, 0, 48])
+        self.assertEqual(result, ["_000_", "_048_", "_081_"])
 
-
-    def test_process_timesteps_non_int_input(self):
-        # Tests _process_timesteps raises ValueError when inputs are not integers
-        with self.assertRaises(ValueError):
-            self.handler._process_timesteps("abc", "10")
+    def test_format_timesteps_sparse_list(self):
+        # Sparse (non-continuous) list — exactly the ICON 1h→3h schedule pattern
+        ts = list(range(79)) + list(range(81, 181, 3))
+        result = self.handler._format_timesteps(ts)
+        self.assertIn("_078_", result)
+        self.assertIn("_081_", result)
+        self.assertNotIn("_079_", result)
+        self.assertNotIn("_080_", result)
 
 
 class TestTimeHandler(unittest.TestCase):

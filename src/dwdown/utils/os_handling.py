@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import os.path
 from typing import TYPE_CHECKING
 
@@ -22,6 +24,8 @@ class OSHandler:
         _client (Minio): The MinIO client for interacting with the object storage.
         _logger (logging.Logger): Logger for logging messages.
     """
+
+    PART_SIZE = 5 * 1024 * 1024  # 5 MiB — fixed part size used for all multipart uploads
 
     def __init__(
             self,
@@ -65,19 +69,19 @@ class OSHandler:
             bucket_name: str,
             remote_prefix: str,
             return_basename: bool = False
-    ) -> dict[str, str]:
+    ) -> dict[str, tuple[str, int]]:
         """
         Fetches existing files from the specified bucket and prefix.
 
         :param bucket_name: The name of the bucket.
         :param remote_prefix: The prefix to filter objects by.
         :param return_basename: Whether to return only the basename of the file.
-        :return: A dictionary of object names and their ETags.
+        :return: A dictionary mapping object names to ``(etag, size)`` tuples.
         :raises S3Error: If there is an error fetching the files.
         """
         remote_prefix = remote_prefix or ""
 
-        existing_files = {}
+        existing_files: dict[str, tuple[str, int]] = {}
 
         try:
             objects = self._client.list_objects(
@@ -89,7 +93,7 @@ class OSHandler:
                 obj_name = obj_stat.object_name
                 if return_basename:
                     obj_name = os.path.basename(obj_name)
-                existing_files[obj_name] = obj_stat.etag  # Store remote path and its hash
+                existing_files[obj_name] = (obj_stat.etag, obj_stat.size)
 
         except S3Error as e:
             self._logger.error(f"Failed to fetch existing files: {e}")
@@ -128,31 +132,65 @@ class OSHandler:
 
         return sum(1 for _ in objects)
 
+    @staticmethod
+    def _compute_s3_etag(file_path: str, part_size: int) -> str:
+        """
+        Computes the S3-compatible ETag for a local file.
+
+        Single-part uploads (file <= part_size) produce a plain MD5 hex string.
+        Multipart uploads produce ``MD5(MD5_raw(part1) || ... || MD5_raw(partN))-N``.
+
+        :param file_path: Path to the local file.
+        :param part_size: Part size in bytes (must match the value used during upload).
+        :return: S3 ETag string.
+        """
+        parts: list[bytes] = []
+        with open(file_path, "rb") as fh:
+            while chunk := fh.read(part_size):
+                parts.append(hashlib.md5(chunk).digest())
+        if len(parts) == 1:
+            return parts[0].hex()
+        return f"{hashlib.md5(b''.join(parts)).hexdigest()}-{len(parts)}"
+
     def _verify_file_integrity(
             self,
-            local_file_path: str| None = None,
-            remote_path: str| None = None,
+            local_file_path: str | None = None,
+            remote_path: str | None = None,
             bucket_name: str | None = None,
             remote_hash: str | None = None,
-            local_md5: str | None = None
+            local_md5: str | None = None,
+            remote_size: int | None = None,
     ) -> bool:
         """
-        Verifies the integrity of a local file against a remote file using MD5 hash.
+        Verifies the integrity of a local file against a remote MinIO object.
 
-        :param local_file_path: The path to the local file.
-        :param remote_path: The path to the remote file.
-        :param bucket_name: The name of the bucket.
-        :param remote_hash: The ETag of the remote file.
-        :param local_md5: The MD5 hash of the local file.
-        :return: True if the files match, False otherwise.
+        Uses a size pre-check followed by S3-compatible ETag comparison. Works
+        for both single-part (ETag = MD5) and multipart uploads (composite ETag).
+        The ``local_md5`` parameter is retained for call-site compatibility but
+        is not used; the ETag is always recomputed from the file.
+
+        :param local_file_path: Path to the local file.
+        :param remote_path: Path of the remote object (used only to fetch ETag/size
+            when ``remote_hash`` is None).
+        :param bucket_name: Bucket name (used only when ``remote_hash`` is None).
+        :param remote_hash: ETag of the remote object. Fetched via stat_object when None.
+        :param local_md5: Unused — retained for backward-compatible call sites.
+        :param remote_size: Size of the remote object in bytes. Fetched via stat_object
+            when ``remote_hash`` is None or multipart ETag detected without size.
+        :return: True if size and ETag match, False otherwise.
         """
         try:
-            if local_md5 is None:
-                local_md5 = self._filehandler._calculate_md5(local_file_path)
             if remote_hash is None:
                 obj_stat = self._client.stat_object(bucket_name, remote_path)
                 remote_hash = obj_stat.etag
-            return remote_hash == local_md5
+                remote_size = obj_stat.size
+
+            local_size = os.path.getsize(local_file_path)
+            if remote_size is not None and local_size != remote_size:
+                return False
+
+            computed = self._compute_s3_etag(local_file_path, self.PART_SIZE)
+            return computed == remote_hash
 
         except Exception as e:
             self._logger.error(

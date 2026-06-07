@@ -174,12 +174,9 @@ class DataMerger:
             csv_files_path = self._filehandler._search_directory(variable_files_path, ".csv")
 
             if variable_mapped not in skip_time_step_filtering_variables_mapped:
-                timesteps = self._datehandler._process_timesteps(
-                    min_timestep=time_step,
-                    max_timestep=time_step
-                )
+                timesteps = self._datehandler._format_timesteps([int(time_step)])
             else:
-                timesteps = []
+                timesteps = None
 
             filtered_files = self._filehandler._simple_filename_filter(
                 filenames=csv_files_path,

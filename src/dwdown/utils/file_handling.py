@@ -111,7 +111,7 @@ class FileHandler:
         :param mock_time_steps: If True, bypasses time step filtering entirely.
         :return: True if filename passes filtering, False otherwise.
         """
-        return True if mock_time_steps else any(ts in filename for ts in timesteps)
+        return True if (mock_time_steps or timesteps is None) else any(ts in filename for ts in timesteps)
 
     def _simple_filename_filter(
             self,

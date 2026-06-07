@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from unittest.mock import MagicMock
 
@@ -219,37 +220,96 @@ class TestOSHandler:
         mock_obj = MagicMock()
         mock_obj.object_name = "folder/file.txt"
         mock_obj.etag = "hash123"
+        mock_obj.size = 42
         client.list_objects.return_value = [mock_obj]
 
         result = os_handler._fetch_existing_files("test-bucket", "folder/")
-        assert result == {"folder/file.txt": "hash123"}
+        assert result == {"folder/file.txt": ("hash123", 42)}
 
     def test_fetch_existing_files_basename(self, os_handler, mock_objects):
         _, client, _ = mock_objects
         mock_obj = MagicMock()
         mock_obj.object_name = "folder/file.txt"
         mock_obj.etag = "hash123"
+        mock_obj.size = 42
         client.list_objects.return_value = [mock_obj]
 
         result = os_handler._fetch_existing_files("test-bucket", "folder/", return_basename=True)
-        assert result == {"file.txt": "hash123"}
-    
-    def test_verify_file_integrity_match(self, os_handler, mock_objects):
-        _, _, filehandler = mock_objects
-        filehandler._calculate_md5.return_value = "hash123"
-        
+        assert result == {"file.txt": ("hash123", 42)}
+
+    def test_verify_file_integrity_single_part_match(self, os_handler, tmp_path):
+        content = b"hello world"
+        f = tmp_path / "test.bin"
+        f.write_bytes(content)
+        expected_etag = hashlib.md5(content).hexdigest()
+
         result = os_handler._verify_file_integrity(
-            local_file_path="local.txt",
-            remote_hash="hash123"
+            local_file_path=str(f),
+            remote_hash=expected_etag,
+            remote_size=len(content),
         )
         assert result is True
 
-    def test_verify_file_integrity_mismatch(self, os_handler, mock_objects):
-        _, _, filehandler = mock_objects
-        filehandler._calculate_md5.return_value = "hash123"
-        
+    def test_verify_file_integrity_size_mismatch(self, os_handler, tmp_path):
+        f = tmp_path / "test.bin"
+        f.write_bytes(b"hello")
+
         result = os_handler._verify_file_integrity(
-            local_file_path="local.txt",
-            remote_hash="hash456"
+            local_file_path=str(f),
+            remote_hash="anyhash",
+            remote_size=9999,
         )
         assert result is False
+
+    def test_verify_file_integrity_etag_mismatch(self, os_handler, tmp_path):
+        f = tmp_path / "test.bin"
+        f.write_bytes(b"hello")
+
+        result = os_handler._verify_file_integrity(
+            local_file_path=str(f),
+            remote_hash="wronghash",
+            remote_size=len(b"hello"),
+        )
+        assert result is False
+
+    def test_compute_s3_etag_single_part(self, os_handler, tmp_path):
+        # File smaller than PART_SIZE — ETag equals plain MD5
+        content = b"small file content"
+        f = tmp_path / "small.bin"
+        f.write_bytes(content)
+        expected = hashlib.md5(content).hexdigest()
+        assert OSHandler._compute_s3_etag(str(f), OSHandler.PART_SIZE) == expected
+
+    def test_compute_s3_etag_multipart(self, os_handler, tmp_path):
+        # Two-part upload: each part is exactly PART_SIZE bytes
+        part_size = OSHandler.PART_SIZE
+        part1 = b"A" * part_size
+        part2 = b"B" * part_size
+        f = tmp_path / "large.bin"
+        f.write_bytes(part1 + part2)
+
+        part1_raw = hashlib.md5(part1).digest()
+        part2_raw = hashlib.md5(part2).digest()
+        expected = f"{hashlib.md5(part1_raw + part2_raw).hexdigest()}-2"
+
+        assert OSHandler._compute_s3_etag(str(f), part_size) == expected
+
+    def test_verify_file_integrity_multipart_match(self, os_handler, tmp_path):
+        # Multipart ETag (contains '-') should be verified via composite hash
+        part_size = OSHandler.PART_SIZE
+        part1 = b"X" * part_size
+        part2 = b"Y" * 1024  # partial last part
+        content = part1 + part2
+        f = tmp_path / "mp.bin"
+        f.write_bytes(content)
+
+        p1_raw = hashlib.md5(part1).digest()
+        p2_raw = hashlib.md5(part2).digest()
+        multipart_etag = f"{hashlib.md5(p1_raw + p2_raw).hexdigest()}-2"
+
+        result = os_handler._verify_file_integrity(
+            local_file_path=str(f),
+            remote_hash=multipart_etag,
+            remote_size=len(content),
+        )
+        assert result is True

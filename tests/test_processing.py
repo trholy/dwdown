@@ -35,7 +35,7 @@ class TestGribFileManager:
         # Mock the entire call chain needed by get_filenames
         manager._filehandler._search_directory.return_value = ["file1.bz2"]
         manager._utilities._flatten_list.return_value = ["file1.bz2"]
-        manager._datehandler._process_timesteps.return_value = None
+        manager._datehandler._format_timesteps.return_value = None
         manager._filehandler._simple_filename_filter.return_value = ["file1.bz2"]
         manager._filehandler._advanced_filename_filter.return_value = ["file1.bz2"]
         

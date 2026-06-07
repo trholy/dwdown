@@ -70,31 +70,17 @@ class DateHandler:
         return parsed_dates
 
     @staticmethod
-    def _process_timesteps(
-        min_timestep: str | int | None = None,
-        max_timestep: str | int | None = None
-    ) -> list[str]:
+    def _format_timesteps(timesteps: list[int] | None) -> list[str] | None:
         """
-        Processes timesteps and returns a list of formatted timesteps.
+        Formats an explicit list of integer timesteps into filename-match strings.
 
-        :param min_timestep: Minimum timestep value.
-        :param max_timestep: Maximum timestep value.
-        :return: List of formatted timesteps.
+        :param timesteps: List of integer timestep values, or None for no filtering.
+        :return: List of formatted timestep strings (e.g. ``["_000_", "_003_"]``),
+            or None if timesteps is None.
         """
-        # Assign default values using `or`
-        min_timestep = int(min_timestep) if min_timestep is not None else 0
-        max_timestep = int(max_timestep) if max_timestep is not None else 48
-
-        # Ensure they are integers
-        if not isinstance(min_timestep, int) or not isinstance(max_timestep, int):
-            raise ValueError(
-                "min_timestep and max_timestep must be convertible to integers."
-            )
-
-        # Generate the list of formatted timesteps
-        return [
-            f"_{str(t).zfill(3)}_" for t in range(min_timestep, max_timestep + 1)
-        ]
+        if timesteps is None:
+            return None
+        return [f"_{str(t).zfill(3)}_" for t in sorted(timesteps)]
 
 
 class TimeHandler:

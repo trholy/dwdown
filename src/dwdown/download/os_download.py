@@ -96,16 +96,17 @@ class OSDownloader:
 
     def _build_download_list(
             self,
-            filtered_remote_files: dict[str, str]
-    ) -> list[tuple[str, str, str]]:
+            filtered_remote_files: dict[str, tuple[str, int]]
+    ) -> list[tuple[str, str, str, int]]:
         """
         Builds a list of files to download.
 
-        :param filtered_remote_files: Dictionary of remote file paths and their ETags.
-        :return: A list of tuples (local_file_path, remote_path, remote_hash).
+        :param filtered_remote_files: Dictionary mapping remote paths to
+            ``(etag, size)`` tuples.
+        :return: A list of tuples (local_file_path, remote_path, etag, size).
         """
         files_to_download = []
-        for remote_path, remote_hash in filtered_remote_files.items():
+        for remote_path, (remote_hash, remote_size) in filtered_remote_files.items():
             self.remote_files.append(remote_path)
             local_file_path = os.path.join(self.files_path, remote_path)
             local_file_path = os.path.normpath(local_file_path)
@@ -113,16 +114,17 @@ class OSDownloader:
             # Ensure the directory exists
             self._filehandler._ensure_directory_exists(os.path.dirname(local_file_path))
 
-            # Skip if the file already exists and matches hash
+            # Skip if the file already exists and matches hash and size
             if os.path.exists(local_file_path) and self._oshandler._verify_file_integrity(
-                    local_file_path, remote_path, self.bucket_name, remote_hash
+                    local_file_path, remote_path, self.bucket_name,
+                    remote_hash, remote_size=remote_size
             ):
                 self._logger.info(
                     f"Skipping already downloaded file: {remote_path}"
                 )
                 continue
 
-            files_to_download.append((local_file_path, remote_path, remote_hash))
+            files_to_download.append((local_file_path, remote_path, remote_hash, remote_size))
         return files_to_download
 
     def _download_file(
@@ -130,7 +132,8 @@ class OSDownloader:
             local_file_path: str,
             remote_path: str,
             check_for_existence: bool,
-            remote_hash: str
+            remote_hash: str,
+            remote_size: int,
     ) -> bool:
         """
         Downloads a single file with immediate logging and integrity check.
@@ -139,6 +142,7 @@ class OSDownloader:
         :param remote_path: The path to the remote file.
         :param check_for_existence: Whether to check for existing files.
         :param remote_hash: The ETag of the remote file.
+        :param remote_size: The size of the remote file in bytes.
         :return: True if the file was downloaded successfully, False otherwise.
         """
         try:
@@ -150,7 +154,7 @@ class OSDownloader:
             if check_for_existence and os.path.exists(local_file_path):
                 if self._oshandler._verify_file_integrity(
                         local_file_path, remote_path,
-                        self.bucket_name, remote_hash
+                        self.bucket_name, remote_hash, remote_size=remote_size
                 ):
                     self._logger.info(
                         f"Skipping already downloaded file: {remote_path}")
@@ -162,7 +166,8 @@ class OSDownloader:
 
             # Verify integrity after download
             if self._oshandler._verify_file_integrity(
-                local_file_path, remote_path, self.bucket_name, remote_hash
+                local_file_path, remote_path, self.bucket_name,
+                remote_hash, remote_size=remote_size
             ):
                 self._logger.info(f"Successfully downloaded: {remote_path}")
                 return True
@@ -198,8 +203,7 @@ class OSDownloader:
             check_for_existence: bool = False,
             remote_prefix: str | None = None,
             suffix: str | None = None,
-            min_timestep: str | int | None = None,
-            max_timestep: str | int | None = None,
+            timesteps: list[int] | None = None,
             include_pattern: list[str] | None = None,
             exclude_pattern: list[str] | None = None,
             additional_patterns: dict | None = None,
@@ -213,8 +217,9 @@ class OSDownloader:
          in the download directory and skips the download if it does.
         :param remote_prefix: Prefix for the folder in the bucket.
         :param suffix: The file extension to filter by.
-        :param min_timestep: Minimum timestep to include.
-        :param max_timestep: Maximum timestep to include.
+        :param timesteps: Explicit list of integer timesteps to include (e.g.
+         ``[0, 1, 2, ..., 78, 81, 84, ..., 180]``). Pass None to skip
+         timestep filtering entirely.
         :param include_pattern: List of patterns to include.
         :param exclude_pattern: List of patterns to exclude.
         :param additional_patterns: Additional patterns for filtering.
@@ -229,10 +234,7 @@ class OSDownloader:
         include_pattern = self._utilities._string_to_list(include_pattern)
         exclude_pattern = self._utilities._string_to_list(exclude_pattern)
 
-        timesteps = self._datehandler._process_timesteps(
-            min_timestep=min_timestep,
-            max_timestep=max_timestep
-        )
+        timestep_strings = self._datehandler._format_timesteps(timesteps)
 
         filtered_files = self._filehandler._simple_filename_filter(
             filenames=list(remote_files_with_hashes.keys()),
@@ -241,7 +243,7 @@ class OSDownloader:
             include_pattern=include_pattern,
             exclude_pattern=exclude_pattern,
             skip_time_step_filtering_variables=skip_time_step_filtering_variables,
-            timesteps=timesteps,
+            timesteps=timestep_strings,
             norm_path=False
         )
 
@@ -277,15 +279,15 @@ class OSDownloader:
 
         # Parallel Download with Real-time Logging
         # Keep track of all potential downloads to map back for retries
-        # dict[local_file_path, (remote_path, remote_hash)]
-        download_map = {local: (remote, r_hash) for local, remote, r_hash in files_to_download}
+        # dict[local_file_path, (remote_path, remote_hash, remote_size)]
+        download_map = {local: (remote, r_hash, r_size) for local, remote, r_hash, r_size in files_to_download}
 
         with ThreadPoolExecutor(max_workers=self._n_jobs) as executor:
             futures = {
                 executor.submit(
                     self._download_file, local, remote,
-                    check_for_existence, remote_hash): local
-                for local, remote, remote_hash in files_to_download
+                    check_for_existence, remote_hash, remote_size): local
+                for local, remote, remote_hash, remote_size in files_to_download
             }
 
             for future in as_completed(futures):
@@ -293,7 +295,7 @@ class OSDownloader:
                 
                 # Retrieve remote_path from map since we only store local as key for future
                 if local_file_path in download_map:
-                    remote_path = download_map[local_file_path][0]
+                    remote_path = download_map[local_file_path][0]  # index 0 = remote_path
                 else:
                     self._logger.error(
                         f"Could not find metadata for {local_file_path} in download map."
@@ -322,13 +324,15 @@ class OSDownloader:
             for remote_path in list(self.corrupted_files):
                 target_local_path = None
                 target_remote_hash = None
-                
-                for local, (remote, r_hash) in download_map.items():
+                target_remote_size = 0
+
+                for local, (remote, r_hash, r_size) in download_map.items():
                     if remote == remote_path:
                         target_local_path = local
                         target_remote_hash = r_hash
+                        target_remote_size = r_size
                         break
-                
+
                 if not target_local_path:
                     self._logger.error(
                         f"Could not find local path for retry of {remote_path}"
@@ -339,9 +343,10 @@ class OSDownloader:
                 while retry_count < self._retry:
                     try:
                         # Add a small delay for retries
-                        time.sleep(1) 
+                        time.sleep(1)
                         if self._download_file(
-                            target_local_path, remote_path, check_for_existence, target_remote_hash
+                            target_local_path, remote_path, check_for_existence,
+                            target_remote_hash, target_remote_size
                         ):
                             self.downloaded_files.append(remote_path)
                             self.corrupted_files.remove(remote_path)

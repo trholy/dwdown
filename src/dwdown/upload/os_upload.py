@@ -95,34 +95,33 @@ class OSUploader:
             self,
             local_files_with_hashes: dict[str, str],
             remote_prefix: str,
-            existing_remote_files_with_hashes: dict[str, str] | None = None
+            existing_remote_files_with_hashes: dict[str, tuple[str, int]] | None = None
     ):
         """
         Builds a list of files to upload.
 
-        :param local_files_with_hashes: Dictionary of local filenames and their hashes.
+        :param local_files_with_hashes: Dictionary of local filenames and their S3 ETags.
         :param remote_prefix: Prefix for the remote path.
-        :param existing_remote_files_with_hashes: Dictionary of remote filenames and their hashes.
+        :param existing_remote_files_with_hashes: Dictionary mapping remote basenames
+            to ``(etag, size)`` tuples.
         :return: List of tuples containing local and remote file paths.
         """
         files_to_upload = []
-        for local_path, local_hash in local_files_with_hashes.items():
+        for local_path, local_etag in local_files_with_hashes.items():
             local_file_path = os.path.normpath(local_path)
+            basename = os.path.basename(local_file_path)
 
-            # Skip if the file already exists and matches hash
-            if (os.path.basename(local_file_path) in existing_remote_files_with_hashes.keys()
-                    and self._oshandler._verify_file_integrity(
-                        local_file_path, None, self.bucket_name,
-                        existing_remote_files_with_hashes[os.path.basename(local_file_path)], local_hash)
-            ):
-                self._logger.info(
-                    f"Skipping already uploaded file: {os.path.basename(local_file_path)}"
-                )
-                continue
+            # Skip if file already present in remote with matching ETag and size
+            if basename in existing_remote_files_with_hashes:
+                remote_etag, remote_size = existing_remote_files_with_hashes[basename]
+                local_size = os.path.getsize(local_file_path)
+                if local_size == remote_size and local_etag == remote_etag:
+                    self._logger.info(f"Skipping already uploaded file: {basename}")
+                    continue
 
             relative_path = os.path.relpath(local_file_path, self.files_path)
             remote_path = f"{remote_prefix.rstrip('/')}/{relative_path.replace(os.sep, '/')}"
-            files_to_upload.append((local_file_path, remote_path, local_hash))
+            files_to_upload.append((local_file_path, remote_path, local_etag))
 
         return files_to_upload
 
@@ -146,11 +145,16 @@ class OSUploader:
                 time.sleep(self._delay)
 
             self._client.fput_object(
-                self.bucket_name, remote_path, local_file_path
+                self.bucket_name, remote_path, local_file_path,
+                part_size=self._oshandler.PART_SIZE,
             )
 
             obj_stat = self._client.stat_object(self.bucket_name, remote_path)
-            if obj_stat.etag == local_md5:
+            if self._oshandler._verify_file_integrity(
+                local_file_path,
+                remote_hash=obj_stat.etag,
+                remote_size=obj_stat.size,
+            ):
                 self._logger.info(f"Successfully uploaded: {local_file_path}")
                 return True
             else:
@@ -186,19 +190,19 @@ class OSUploader:
             additional_patterns: dict | None = None,
             skip_time_step_filtering_variables: list[str] | None = None,
             variables: list[str] | None = None,
-            min_timestep: str | int | None = None,
-            max_timestep: str | int | None = None,
+            timesteps: list[int] | None = None,
             remote_prefix: str = ""
     ) -> None:
         """
         Uploads files from the local path to the specified bucket.
 
         :param check_for_existence: If True, checks if the file already exists
-         in the download directory and skips the download if it does.
+         in the remote bucket and skips the upload if ETag and size match.
         :param prefix: Prefix for the folder in the bucket.
         :param suffix: The file extension to filter by.
-        :param min_timestep: Minimum timestep to include.
-        :param max_timestep: Maximum timestep to include.
+        :param timesteps: Explicit list of integer timesteps to include (e.g.
+         ``[0, 1, 2, ..., 78, 81, 84, ..., 180]``). Pass None to skip
+         timestep filtering entirely.
         :param include_pattern: List of patterns to include.
         :param exclude_pattern: List of patterns to exclude.
         :param additional_patterns: Additional patterns for filtering.
@@ -217,10 +221,7 @@ class OSUploader:
         filenames = self._filehandler._search_directory(self.files_path)
         filenames = self._utilities._flatten_list(filenames)
 
-        timesteps = self._datehandler._process_timesteps(
-            min_timestep=min_timestep,
-            max_timestep=max_timestep
-        )
+        timestep_strings = self._datehandler._format_timesteps(timesteps)
 
         filtered_filenames = self._filehandler._simple_filename_filter(
             filenames=filenames,
@@ -229,7 +230,7 @@ class OSUploader:
             include_pattern=include_pattern,
             exclude_pattern=exclude_pattern,
             skip_time_step_filtering_variables=skip_time_step_filtering_variables,
-            timesteps=timesteps
+            timesteps=timestep_strings
         )
 
         filtered_filenames = self._filehandler._advanced_filename_filter(
@@ -240,7 +241,9 @@ class OSUploader:
 
         local_files_with_hashes = {}
         for obj in filtered_filenames:
-            local_files_with_hashes[obj] = self._filehandler._calculate_md5(obj)
+            local_files_with_hashes[obj] = self._oshandler._compute_s3_etag(
+                obj, self._oshandler.PART_SIZE
+            )
 
         files_to_upload = self._build_upload_list(
             local_files_with_hashes,

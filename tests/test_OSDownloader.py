@@ -44,7 +44,7 @@ class TestOSDownloader:
         mock_deps['OSHandler'].assert_called()
 
     def test_build_download_list(self, downloader):
-        remote_files = {"file1.csv": "hash1", "file2.csv": "hash2"}
+        remote_files = {"file1.csv": ("hash1", 100), "file2.csv": ("hash2", 200)}
         with patch.object(downloader._filehandler, 'file_exists', return_value=False):
             download_list = downloader._build_download_list(remote_files)
             assert len(download_list) == 2
@@ -53,32 +53,32 @@ class TestOSDownloader:
     def test_download_file_no_existence_check(self, downloader):
         downloader._client.fget_object = MagicMock()
         downloader._oshandler._verify_file_integrity.return_value = True
-        
-        result = downloader._download_file("local/path/f.csv", "remote/f.csv", False, "hash")
-        
+
+        result = downloader._download_file("local/path/f.csv", "remote/f.csv", False, "hash", 42)
+
         downloader._client.fget_object.assert_called_with("bucket", "remote/f.csv", "local/path/f.csv")
         assert result is True
 
     def test_download_file_exists_and_valid(self, downloader):
         downloader._oshandler._verify_file_integrity.return_value = True
-        
+
         with patch('os.path.exists', return_value=True):
-            result = downloader._download_file("local/path/f.csv", "remote/f.csv", True, "hash")
-        
+            result = downloader._download_file("local/path/f.csv", "remote/f.csv", True, "hash", 42)
+
         assert result is True
 
     def test_download_main_flow(self, downloader):
         # Mock the entire download flow including filtering
-        downloader._oshandler._fetch_existing_files.return_value = {"f1.csv": "h1"}
+        downloader._oshandler._fetch_existing_files.return_value = {"f1.csv": ("h1", 42)}
         
         # Mock utilities and filtering to ensure files pass through
         downloader._utilities._string_to_list = MagicMock(side_effect=lambda x: x if isinstance(x, list) else [x] if x else [])
-        downloader._datehandler._process_timesteps.return_value = None
+        downloader._datehandler._format_timesteps.return_value = None
         downloader._filehandler._simple_filename_filter.return_value = ["f1.csv"]
         downloader._filehandler._advanced_filename_filter.return_value = ["f1.csv"]
         
         # Mock build_download_list to return a list with items
-        download_list = [("local/f1.csv", "f1.csv", "h1")]
+        download_list = [("local/f1.csv", "f1.csv", "h1", 42)]
         downloader._build_download_list = MagicMock(return_value=download_list)
         
         with patch('dwdown.download.os_download.ThreadPoolExecutor') as MockExecutor:
@@ -112,14 +112,14 @@ class TestOSDownloader:
         
         # Mock dependencies
         downloader._utilities = MagicMock()
-        downloader._oshandler._fetch_existing_files.return_value = {"f1.csv": "h1"}
+        downloader._oshandler._fetch_existing_files.return_value = {"f1.csv": ("h1", 42)}
         downloader._utilities._string_to_list.side_effect = lambda x: x if isinstance(x, list) else [x] if x else []
-        downloader._datehandler._process_timesteps.return_value = None
+        downloader._datehandler._format_timesteps.return_value = None
         downloader._filehandler._simple_filename_filter.return_value = ["f1.csv"]
         downloader._filehandler._advanced_filename_filter.return_value = ["f1.csv"]
         
         # Mock build_download_list
-        download_list = [("local/f1.csv", "f1.csv", "h1")]
+        download_list = [("local/f1.csv", "f1.csv", "h1", 42)]
         downloader._build_download_list = MagicMock(return_value=download_list)
         
         # Mock _download_file logic for RETRIES only
@@ -153,14 +153,14 @@ class TestOSDownloader:
         
         # Mock dependencies
         downloader._utilities = MagicMock()
-        downloader._oshandler._fetch_existing_files.return_value = {"f1.csv": "h1"}
+        downloader._oshandler._fetch_existing_files.return_value = {"f1.csv": ("h1", 42)}
         downloader._utilities._string_to_list.side_effect = lambda x: x if isinstance(x, list) else [x] if x else []
-        downloader._datehandler._process_timesteps.return_value = None
+        downloader._datehandler._format_timesteps.return_value = None
         downloader._filehandler._simple_filename_filter.return_value = ["f1.csv"]
         downloader._filehandler._advanced_filename_filter.return_value = ["f1.csv"]
         
         # Mock build_download_list
-        download_list = [("local/f1.csv", "f1.csv", "h1")]
+        download_list = [("local/f1.csv", "f1.csv", "h1", 42)]
         downloader._build_download_list = MagicMock(return_value=download_list)
         
         # Mock _download_file to fail always in retries

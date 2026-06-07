@@ -219,26 +219,25 @@ class ForecastDownloader:
             exclude_pattern: list[str] | None = None,
             additional_patterns: dict | None = None,
             skip_time_step_filtering_variables: list[str] | None = None,
-            min_timestep: str | int | None = None,
-            max_timestep: str | int | None = None
+            timesteps: list[int] | None = None,
     ) -> list[str]:
         """
         Generates download links based on the provided filters.
 
         :param prefix: The prefix that filenames should start with.
-         Defaults to "icon-d2_germany".
+         Defaults to the model name.
         :param suffix: The suffix that filenames should end with.
-         Defaults to ".bz2".
+         Defaults to ".grib2.bz2".
         :param include_pattern: A list of regex patterns that filenames should
          match. If None, no inclusion filtering is applied.
         :param exclude_pattern: A list of regex patterns that filenames should
          not match. If None, no exclusion filtering is applied.
         :param additional_patterns: Additional patterns for filtering.
         :param skip_time_step_filtering_variables: Variables to skip timestep filtering.
-        :param min_timestep: The minimum timestep to include in the filenames.
-         If None, no minimum timestep filtering is applied.
-        :param max_timestep: The maximum timestep to include in the filenames.
-         If None, no maximum timestep filtering is applied.
+        :param timesteps: Explicit list of integer timesteps to include (e.g.
+         ``[0, 1, 2, ..., 78, 81, 84, ..., 180]``). Pass None to skip
+         timestep filtering entirely. Use ``DWDSourceCatalog`` to obtain the
+         server-verified list for a given model and variable.
         :return: A list of download links that match the specified filters.
         """
         prefix = prefix or self.model
@@ -253,10 +252,7 @@ class ForecastDownloader:
         if not filenames:
             return []
 
-        timesteps = self._datehandler._process_timesteps(
-            min_timestep=min_timestep,
-            max_timestep=max_timestep
-        )
+        timestep_strings = self._datehandler._format_timesteps(timesteps)
 
         filtered_filenames = self._filehandler._simple_filename_filter(
             filenames=filenames,
@@ -265,7 +261,7 @@ class ForecastDownloader:
             include_pattern=include_pattern,
             exclude_pattern=exclude_pattern,
             skip_time_step_filtering_variables=skip_time_step_filtering_variables,
-            timesteps=timesteps
+            timesteps=timestep_strings
         )
 
         filtered_filenames = [
