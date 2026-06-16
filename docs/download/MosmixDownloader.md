@@ -41,6 +41,31 @@ MOSMIXDownloader(
 
 ### Methods
 
+#### `get_remote_file_sizes`
+
+```python
+get_remote_file_sizes(
+    url: str,
+    filenames: list[str] | None = None
+) -> dict[str, int]
+```
+
+Fetches remote file sizes (in bytes) from a directory index.
+
+#### Parameters
+
+- `url` : `str`
+  - The URL of the directory listing to fetch sizes from.
+- `filenames` : `list[str] | None`, default=`None`
+  - If provided, restrict the result to these filenames (matched against
+    the href in the index). If `None`, returns sizes for all files listed.
+
+#### Returns
+
+- `dict[str, int]`
+  - A dict mapping filename to size in bytes. Directories (hrefs ending in
+    "/") and entries without a parseable size are skipped.
+
 #### `get_links`
 
 ```python
@@ -54,6 +79,11 @@ get_links(
 ```
 
 Generates download links based on the provided filters and MOSMIX type.
+Also populates `self.remote_file_sizes` with the DWD-reported size (in
+bytes) for each selected file, keyed by basename, used later by
+`_download_file` for post-download integrity verification. For `MOSMIX_L`
+with `station_ids`, sizes are fetched and merged from each station's
+directory listing separately.
 
 #### Parameters
 
@@ -73,18 +103,50 @@ Generates download links based on the provided filters and MOSMIX type.
 - `list[str]`
   - A list of download links.
 
+#### `_download_file`
+
+```python
+_download_file(link: str, check_for_existence: bool) -> bool
+```
+
+Downloads a file from the given link, then verifies the downloaded size
+against the DWD-reported size in `self.remote_file_sizes` (no checksum is
+available from DWD).
+
+#### Parameters
+
+- `link` : `str`
+  - The URL of the file to download.
+- `check_for_existence` : `bool`
+  - If True, checks if the file already exists in the download directory.
+    If its size also matches the expected remote size it is skipped;
+    otherwise it is re-downloaded.
+
+#### Returns
+
+- `bool`
+  - True if the file was successfully downloaded (or already exists with a
+    matching size). False if the download failed, or if the downloaded
+    file's size does not match the expected remote size — in which case
+    the link is also appended to `self.corrupted_files`.
+
 #### `download`
 
 ```python
 download(check_for_existence: bool = False) -> None
 ```
 
-Downloads files from the generated links sequentially.
+Downloads files from the generated links sequentially. Files that fail
+outright or fail the post-download size check (added to
+`self.corrupted_files`) are retried via the same `failed_files` retry loop,
+up to `self._retry` times. On a successful retry, a link is removed from
+both `failed_files` and `corrupted_files`. If any files still have size
+mismatches after retries, a warning is logged.
 
 #### Parameters
 
 - `check_for_existence` : `bool`, default=`False`
-  - If `True`, checks if the file already exists locally before downloading.
+  - If `True`, checks if the file already exists locally before downloading (provided its size also matches the expected remote size).
 
 #### `extract`
 

@@ -119,8 +119,7 @@ Reads a GRIB file into a DataFrame and optionally applies geographic filtering.
 get_filenames(
     prefix: str | None = None,
     suffix: str | None = None,
-    min_timestep: str | int | None = None,
-    max_timestep: str | int | None = None,
+    timesteps: list[int] | None = None,
     include_pattern: list[str] | None = None,
     exclude_pattern: list[str] | None = None,
     additional_patterns: dict | None = None,
@@ -137,10 +136,10 @@ Retrieves filenames based on specified criteria.
   - Files must start with this string.
 - `suffix` : `str | None`, default=`None`
   - Files must end with this string.
-- `min_timestep` : `str | int | None`, default=`None`
-  - Minimum timestep for filtering.
-- `max_timestep` : `str | int | None`, default=`None`
-  - Maximum timestep for filtering.
+- `timesteps` : `list[int] | None`, default=`None`
+  - Explicit list of integer timesteps to include (e.g.
+    `[0, 1, 2, ..., 78, 81, 84, ..., 180]`). Pass `None` to skip timestep
+    filtering entirely.
 - `include_pattern` : `list[str] | None`, default=`None`
   - Patterns to include in filenames.
 - `exclude_pattern` : `list[str] | None`, default=`None`

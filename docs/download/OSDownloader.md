@@ -50,25 +50,31 @@ OSDownloader(
 #### `_build_download_list`
 
 ```python
-_build_download_list(filtered_remote_files: dict[str, str]) -> list[tuple[str, str, str]]
+_build_download_list(filtered_remote_files: dict[str, tuple[str, int]]) -> list[tuple[str, str, str, int]]
 ```
 
-Builds a list of files to download, skipping those that already exist and match the remote hash.
+Builds a list of files to download, skipping those that already exist and match the remote ETag and size.
 
 #### Parameters
 
-- `filtered_remote_files` : `dict[str, str]`
-  - Dictionary of remote file paths and their ETags.
+- `filtered_remote_files` : `dict[str, tuple[str, int]]`
+  - Dictionary mapping remote file paths to `(etag, size)` tuples.
 
 #### Returns
 
-- `list[tuple[str, str, str]]`
-  - A list of tuples (local_file_path, remote_path, remote_hash).
+- `list[tuple[str, str, str, int]]`
+  - A list of tuples (local_file_path, remote_path, remote_hash, remote_size).
 
 #### `_download_file`
 
 ```python
-_download_file(local_file_path: str, remote_path: str, check_for_existence: bool, remote_hash: str) -> bool
+_download_file(
+    local_file_path: str,
+    remote_path: str,
+    check_for_existence: bool,
+    remote_hash: str,
+    remote_size: int
+) -> bool
 ```
 
 Downloads a single file with immediate logging and integrity check.
@@ -83,6 +89,9 @@ Downloads a single file with immediate logging and integrity check.
   - Whether to check for existing files.
 - `remote_hash` : `str`
   - The ETag of the remote file for integrity verification.
+- `remote_size` : `int`
+  - The size of the remote file in bytes, used for the size pre-check
+    before computing the ETag.
 
 #### Returns
 
@@ -104,8 +113,7 @@ download(
     check_for_existence: bool = False,
     remote_prefix: str | None = None,
     suffix: str | None = None,
-    min_timestep: str | int | None = None,
-    max_timestep: str | int | None = None,
+    timesteps: list[int] | None = None,
     include_pattern: list[str] | None = None,
     exclude_pattern: list[str] | None = None,
     additional_patterns: dict | None = None,
@@ -124,10 +132,10 @@ Downloads files from a specified bucket based on given criteria.
   - Prefix for the folder in the bucket.
 - `suffix` : `str | None`, default=`None`
   - The file extension to filter by.
-- `min_timestep` : `str | int | None`, default=`None`
-  - Minimum timestep to include.
-- `max_timestep` : `str | int | None`, default=`None`
-  - Maximum timestep to include.
+- `timesteps` : `list[int] | None`, default=`None`
+  - Explicit list of integer timesteps to include (e.g.
+    `[0, 1, 2, ..., 78, 81, 84, ..., 180]`). Pass `None` to skip timestep
+    filtering entirely.
 - `include_pattern` : `list[str] | None`, default=`None`
   - List of patterns to include.
 - `exclude_pattern` : `list[str] | None`, default=`None`

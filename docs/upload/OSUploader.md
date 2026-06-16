@@ -53,7 +53,7 @@ OSUploader(
 _build_upload_list(
     local_files_with_hashes: dict[str, str],
     remote_prefix: str,
-    existing_remote_files_with_hashes: dict[str, str] | None = None
+    existing_remote_files_with_hashes: dict[str, tuple[str, int]] | None = None
 )
 ```
 
@@ -62,11 +62,11 @@ Builds a list of files to upload.
 #### Parameters
 
 - `local_files_with_hashes` : `dict[str, str]`
-  - Dictionary of local filenames and their hashes.
+  - Dictionary of local filenames and their S3 ETags.
 - `remote_prefix` : `str`
   - Prefix for the remote path.
-- `existing_remote_files_with_hashes` : `dict[str, str] | None`, default=`None`
-  - Dictionary of remote filenames and their hashes.
+- `existing_remote_files_with_hashes` : `dict[str, tuple[str, int]] | None`, default=`None`
+  - Dictionary mapping remote basenames to `(etag, size)` tuples.
 
 #### Returns
 
@@ -94,6 +94,14 @@ Uploads a single file and checks for integrity.
 - `bool`
   - True if the file was uploaded successfully, False otherwise.
 
+#### `_log_summary`
+
+```python
+_log_summary() -> None
+```
+
+Logs the summary of the upload process, including successful and corrupted files.
+
 #### `upload`
 
 ```python
@@ -106,8 +114,7 @@ upload(
     additional_patterns: dict | None = None,
     skip_time_step_filtering_variables: list[str] | None = None,
     variables: list[str] | None = None,
-    min_timestep: str | int | None = None,
-    max_timestep: str | int | None = None,
+    timesteps: list[int] | None = None,
     remote_prefix: str = ""
 ) -> None
 ```
@@ -117,7 +124,7 @@ Uploads files from the local path to the specified bucket.
 #### Parameters
 
 - `check_for_existence` : `bool`, default=`False`
-  - If True, checks if the file already exists in the download directory and skips the download if it does.
+  - If True, checks if the file already exists in the remote bucket and skips the upload if ETag and size match.
 - `prefix` : `str | None`, default=`None`
   - Prefix for the folder in the bucket.
 - `suffix` : `str | None`, default=`None`
@@ -132,10 +139,10 @@ Uploads files from the local path to the specified bucket.
   - Variables to skip timestep filtering.
 - `variables` : `list[str] | None`, default=`None`
   - List of variables to filter by.
-- `min_timestep` : `str | int | None`, default=`None`
-  - Minimum timestep to include.
-- `max_timestep` : `str | int | None`, default=`None`
-  - Maximum timestep to include.
+- `timesteps` : `list[int] | None`, default=`None`
+  - Explicit list of integer timesteps to include (e.g.
+    `[0, 1, 2, ..., 78, 81, 84, ..., 180]`). Pass `None` to skip timestep
+    filtering entirely.
 - `remote_prefix` : `str`, default=`""`
   - Prefix for the folder in the bucket.
 

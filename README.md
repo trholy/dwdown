@@ -68,6 +68,11 @@ print(links)
 # Download files
 scraper.download(check_for_existence=True)
 
+# Print status after download
+print("Successfully downloaded files:", scraper.downloaded_files)
+print("Failed downloads:", scraper.failed_files)
+print("Download might be corrupted:", scraper.corrupted_files)
+
 # Unpack ZIP files
 scraper.extract(unpack_hist_data_only=True, check_for_existence=True)
 
@@ -102,6 +107,11 @@ print(f"Found {len(links)} links:", links)
 
 # Download files
 scraper.download(check_for_existence=True)
+
+# Print status after download
+print("Successfully downloaded files:", scraper.downloaded_files)
+print("Failed downloads:", scraper.failed_files)
+print("Download might be corrupted:", scraper.corrupted_files)
 
 # Unpack KMZ files
 scraper.extract(check_for_existence=True)
@@ -153,6 +163,7 @@ for variable in variables:
     # Print status after download
     print("Successfully downloaded files:", dwd_downloader.downloaded_files)
     print("Failed downloads:", dwd_downloader.failed_files)
+    print("Download might be corrupted:", dwd_downloader.corrupted_files)
 ```
 
 ### OSUploader: Upload Data to Object Storage

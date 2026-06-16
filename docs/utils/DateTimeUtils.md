@@ -57,29 +57,25 @@ Parses date strings into datetime objects.
 - `list[datetime]`
   - List of parsed datetime objects.
 
-#### `_process_timesteps`
+#### `_format_timesteps`
 
 ```python
 @staticmethod
-_process_timesteps(
-    min_timestep: str | int | None = None,
-    max_timestep: str | int | None = None
-) -> list[str]
+_format_timesteps(timesteps: list[int] | None) -> list[str] | None
 ```
 
-Processes timesteps and returns a list of formatted timesteps.
+Formats an explicit list of integer timesteps into filename-match strings.
 
 #### Parameters
 
-- `min_timestep` : `str | int | None`, default=`None`
-  - Minimum timestep value. Defaults to 0.
-- `max_timestep` : `str | int | None`, default=`None`
-  - Maximum timestep value. Defaults to 48.
+- `timesteps` : `list[int] | None`
+  - List of integer timestep values, or `None` for no filtering.
 
 #### Returns
 
-- `list[str]`
-  - List of formatted timesteps (e.g., "_000_", "_001_").
+- `list[str] | None`
+  - List of formatted timestep strings (e.g., `["_000_", "_003_"]`), sorted
+    ascending, or `None` if `timesteps` is `None`.
 
 
 ## TimeHandler

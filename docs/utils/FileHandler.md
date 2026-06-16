@@ -195,6 +195,57 @@ Filters remote files based on specified variables and patterns.
 - `list[str]`
   - List of filtered filenames.
 
+#### `_verify_file_size`
+
+```python
+@staticmethod
+_verify_file_size(file_path: str, expected_size: int | None) -> bool
+```
+
+Verifies that a local file's size matches an expected size.
+
+#### Parameters
+
+- `file_path` : `str`
+  - The path to the local file.
+- `expected_size` : `int | None`
+  - The expected size in bytes, or `None` if unknown.
+
+#### Returns
+
+- `bool`
+  - `True` if `expected_size` is `None` (nothing to check) or if the local
+    file's size matches `expected_size`, `False` otherwise.
+
+#### `_parse_remote_file_sizes`
+
+```python
+@staticmethod
+_parse_remote_file_sizes(
+    content: bytes,
+    filenames: list[str] | None = None
+) -> dict[str, int]
+```
+
+Parses an Apache directory index (`<pre>`-formatted) into a mapping of
+filename to size in bytes. Used by `ForecastDownloader`,
+`HistoricalDownloader`, and `MOSMIXDownloader` to obtain DWD-reported file
+sizes for post-download integrity verification.
+
+#### Parameters
+
+- `content` : `bytes`
+  - The raw HTML content of the directory listing.
+- `filenames` : `list[str] | None`, default=`None`
+  - If provided, restrict the result to these filenames (matched against
+    the href in the index). If `None`, returns sizes for all files listed.
+
+#### Returns
+
+- `dict[str, int]`
+  - A dict mapping filename to size in bytes. Directories (hrefs ending in
+    "/") and entries without a parseable size are skipped.
+
 #### `_calculate_md5`
 
 ```python
