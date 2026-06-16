@@ -149,6 +149,22 @@ class TestFileHandler(unittest.TestCase):
         self.assertNotIn(filenames[0], filtered)
         self.assertNotIn(filenames[3], filtered)
 
+    def test__simple_filename_filter_empty_timesteps_excludes_everything(self):
+        # timesteps=[] (as produced by _format_timesteps([])) is distinct from
+        # timesteps=None: any(ts in filename for ts in []) is always False, so
+        # every file is excluded unless mock_time_steps=True.
+        filenames = [os.path.normpath("/prefix_000_file.txt")]
+        self.mock_utilities._string_to_list.side_effect = lambda x: [x] if isinstance(x, str) else (x if x else [])
+
+        filtered = self.handler._simple_filename_filter(
+            filenames,
+            prefix=os.path.normpath("/prefix"),
+            suffix=".txt",
+            timesteps=[],
+        )
+
+        self.assertEqual(filtered, [])
+
     def test__advanced_filename_filter_no_filters_returns_all(self):
         files = [os.path.normpath("/var1/file_1_var1.txt"), os.path.normpath("/var2/file_2_var2.txt")]
         result = FileHandler._advanced_filename_filter(files)
@@ -195,6 +211,53 @@ class TestFileHandler(unittest.TestCase):
         self.assertIn(files[2], filtered)
         self.assertNotIn(files[1], filtered)
         self.assertNotIn(files[3], filtered)
+
+    def test__verify_file_size_none_expected_returns_true(self):
+        self.assertTrue(FileHandler._verify_file_size("/some/file.bin", None))
+
+    @patch("dwdown.utils.file_handling.os.path.getsize", return_value=100)
+    def test__verify_file_size_matches(self, mock_getsize):
+        self.assertTrue(FileHandler._verify_file_size("/some/file.bin", 100))
+
+    @patch("dwdown.utils.file_handling.os.path.getsize", return_value=50)
+    def test__verify_file_size_mismatch(self, mock_getsize):
+        self.assertFalse(FileHandler._verify_file_size("/some/file.bin", 100))
+
+    def test__parse_remote_file_sizes_extracts_sizes(self):
+        content = (
+            b"<html><body><pre>"
+            b'<a href="file1.grib2.bz2">file1.grib2.bz2</a>          15-Jun-2026 00:43:46              670576\n'
+            b'<a href="file2.grib2.bz2">file2.grib2.bz2</a>          15-Jun-2026 00:43:46              123456\n'
+            b"</pre></body></html>"
+        )
+
+        sizes = FileHandler._parse_remote_file_sizes(content)
+
+        self.assertEqual(sizes, {"file1.grib2.bz2": 670576, "file2.grib2.bz2": 123456})
+
+    def test__parse_remote_file_sizes_filters_by_filenames(self):
+        content = (
+            b"<html><body><pre>"
+            b'<a href="file1.grib2.bz2">file1.grib2.bz2</a>          15-Jun-2026 00:43:46              670576\n'
+            b'<a href="file2.grib2.bz2">file2.grib2.bz2</a>          15-Jun-2026 00:43:46              123456\n'
+            b"</pre></body></html>"
+        )
+
+        sizes = FileHandler._parse_remote_file_sizes(content, filenames=["file1.grib2.bz2"])
+
+        self.assertEqual(sizes, {"file1.grib2.bz2": 670576})
+
+    def test__parse_remote_file_sizes_skips_directories(self):
+        content = (
+            b"<html><body><pre>"
+            b'<a href="subdir/">subdir/</a>          15-Jun-2026 00:43:46              -\n'
+            b'<a href="file1.grib2.bz2">file1.grib2.bz2</a>          15-Jun-2026 00:43:46              670576\n'
+            b"</pre></body></html>"
+        )
+
+        sizes = FileHandler._parse_remote_file_sizes(content)
+
+        self.assertEqual(sizes, {"file1.grib2.bz2": 670576})
 
     @patch("builtins.open", new_callable=mock_open, read_data=b"abc")
     def test__calculate_md5_returns_correct_hash(self, mock_file):

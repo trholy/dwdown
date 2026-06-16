@@ -7,6 +7,7 @@ import requests
 import responses
 
 from dwdown.download import HistoricalDownloader
+from dwdown.utils.file_handling import FileHandler
 
 TEST_URL = "https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/daily/kl/historical/"
 
@@ -152,6 +153,79 @@ def test_download_retry_logic(downloader):
         
     assert mock_link in downloader.downloaded_files
     assert len(downloader.failed_files) == 0
+
+
+@responses.activate
+def test_get_links_populates_remote_file_sizes(downloader):
+    filename = "tageswerte_KL_00001_19370101_19860630_hist.zip"
+    sample_html = (
+        "<html><body><pre>"
+        f'<a href="{filename}">{filename}</a>          15-Jun-2026 00:43:46              670576\n'
+        "</pre></body></html>"
+    )
+    responses.add(responses.GET, TEST_URL, body=sample_html, status=200)
+
+    downloader._filehandler._simple_filename_filter.return_value = [filename]
+    downloader._filehandler._parse_remote_file_sizes.side_effect = FileHandler._parse_remote_file_sizes
+
+    downloader.get_links(station_ids=["00001"])
+
+    assert downloader.remote_file_sizes == {filename: 670576}
+
+
+def test_download_file_size_mismatch_marks_corrupted(downloader, tmp_path):
+    mock_link = "http://example.com/data.zip"
+    downloader.download_links = [mock_link]
+    downloader.remote_file_sizes = {"data.zip": 999}
+    downloader._filehandler._verify_file_size.side_effect = FileHandler._verify_file_size
+
+    with responses.RequestsMock() as rsps:
+        rsps.add(responses.GET, mock_link, body=b"ZIPDATA", status=200)
+
+        downloader.download()
+
+    assert mock_link in downloader.failed_files
+    assert mock_link in downloader.corrupted_files
+    assert mock_link not in downloader.downloaded_files
+
+
+def test_download_corruption_recovers_on_retry(downloader, tmp_path):
+    mock_link = "http://example.com/data.zip"
+    downloader.download_links = [mock_link]
+    downloader._retry = 1
+    downloader._filehandler._verify_file_size.side_effect = FileHandler._verify_file_size
+
+    # First response is too short (size mismatch), retry returns the correct size
+    downloader.remote_file_sizes = {"data.zip": 7}
+
+    with responses.RequestsMock() as rsps:
+        rsps.add(responses.GET, mock_link, body=b"BAD", status=200)
+        rsps.add(responses.GET, mock_link, body=b"ZIPDATA", status=200)
+
+        downloader.download()
+
+    assert mock_link in downloader.downloaded_files
+    assert mock_link not in downloader.failed_files
+    assert mock_link not in downloader.corrupted_files
+
+
+def test_download_existence_check_redownloads_on_size_mismatch(downloader, tmp_path):
+    mock_link = "http://example.com/data.zip"
+    downloader.download_links = [mock_link]
+    downloader.remote_file_sizes = {"data.zip": 7}
+    downloader._filehandler._verify_file_size.side_effect = FileHandler._verify_file_size
+
+    # Existing local file has the wrong size
+    existing_file = tmp_path / "downloads" / "data.zip"
+    existing_file.write_bytes(b"BAD")
+
+    with responses.RequestsMock() as rsps:
+        rsps.add(responses.GET, mock_link, body=b"ZIPDATA", status=200)
+
+        downloader.download(check_for_existence=True)
+
+    assert mock_link in downloader.downloaded_files
+    assert existing_file.read_bytes() == b"ZIPDATA"
 
 
 def test_download_station_description(downloader, tmp_path):

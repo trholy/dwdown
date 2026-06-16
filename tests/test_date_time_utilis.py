@@ -54,6 +54,13 @@ class TestDateHandler(unittest.TestCase):
         result = self.handler._format_timesteps([81, 0, 48])
         self.assertEqual(result, ["_000_", "_048_", "_081_"])
 
+    def test_format_timesteps_empty_list_returns_empty_list(self):
+        # An empty list is distinct from None: it formats to [], which then
+        # makes _mock_time_steps/_simple_filename_filter reject every file
+        # (any(...) over an empty iterable is False), unlike None which skips
+        # timestep filtering entirely.
+        self.assertEqual(self.handler._format_timesteps([]), [])
+
     def test_format_timesteps_sparse_list(self):
         # Sparse (non-continuous) list — exactly the ICON 1h→3h schedule pattern
         ts = list(range(79)) + list(range(81, 181, 3))

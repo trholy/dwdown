@@ -1,9 +1,11 @@
+from unittest.mock import patch
+
 import pytest
 import requests
 import responses
-from unittest.mock import patch
 
 from dwdown.download import MOSMIXDownloader
+from dwdown.utils.file_handling import FileHandler
 
 TEST_URL_BASE = "https://opendata.dwd.de/weather/local_forecasts/mos/"
 
@@ -97,6 +99,108 @@ def test_get_links_mosmix_s_all_stations(tmp_path, mock_handlers):
     
     assert len(links) == 1
     assert f"{all_stations_url}MOSMIX_S_LATEST_240.kmz" in links
+
+@responses.activate
+def test_get_links_mosmix_l_populates_remote_file_sizes(downloader):
+    station_id = "01001"
+    station_url = f"{TEST_URL_BASE}MOSMIX_L/single_stations/{station_id}/kml/"
+    filename = f"MOSMIX_L_2026013015_{station_id}.kmz"
+
+    sample_html = (
+        "<html><body><pre>"
+        f'<a href="{filename}">{filename}</a>          15-Jun-2026 00:43:46              670576\n'
+        "</pre></body></html>"
+    )
+    responses.add(responses.GET, station_url, body=sample_html, status=200)
+
+    downloader._filehandler._simple_filename_filter.side_effect = lambda filenames, **kwargs: filenames
+    downloader._filehandler._parse_remote_file_sizes.side_effect = FileHandler._parse_remote_file_sizes
+
+    downloader.get_links(station_ids=[station_id])
+
+    assert downloader.remote_file_sizes == {filename: 670576}
+
+
+@responses.activate
+def test_get_links_mosmix_l_merges_remote_file_sizes_across_stations(downloader):
+    station_ids = ["01001", "01002"]
+    filenames = {}
+
+    for station_id in station_ids:
+        station_url = f"{TEST_URL_BASE}MOSMIX_L/single_stations/{station_id}/kml/"
+        filename = f"MOSMIX_L_2026013015_{station_id}.kmz"
+        filenames[station_id] = filename
+        size = 670576 if station_id == "01001" else 123456
+
+        sample_html = (
+            "<html><body><pre>"
+            f'<a href="{filename}">{filename}</a>          15-Jun-2026 00:43:46              {size}\n'
+            "</pre></body></html>"
+        )
+        responses.add(responses.GET, station_url, body=sample_html, status=200)
+
+    downloader._filehandler._simple_filename_filter.side_effect = lambda filenames, **kwargs: filenames
+    downloader._filehandler._parse_remote_file_sizes.side_effect = FileHandler._parse_remote_file_sizes
+
+    downloader.get_links(station_ids=station_ids)
+
+    assert downloader.remote_file_sizes == {
+        filenames["01001"]: 670576,
+        filenames["01002"]: 123456,
+    }
+
+
+def test_download_file_size_mismatch_marks_corrupted(downloader, tmp_path):
+    mock_link = "http://example.com/data.kmz"
+    downloader.download_links = [mock_link]
+    downloader.remote_file_sizes = {"data.kmz": 999}
+    downloader._filehandler._verify_file_size.side_effect = FileHandler._verify_file_size
+
+    with responses.RequestsMock() as rsps:
+        rsps.add(responses.GET, mock_link, body=b"KMZDATA", status=200)
+
+        downloader.download()
+
+    assert mock_link in downloader.failed_files
+    assert mock_link in downloader.corrupted_files
+    assert mock_link not in downloader.downloaded_files
+
+
+def test_download_corruption_recovers_on_retry(downloader, tmp_path):
+    mock_link = "http://example.com/data.kmz"
+    downloader.download_links = [mock_link]
+    downloader._retry = 1
+    downloader.remote_file_sizes = {"data.kmz": 7}
+    downloader._filehandler._verify_file_size.side_effect = FileHandler._verify_file_size
+
+    with responses.RequestsMock() as rsps:
+        rsps.add(responses.GET, mock_link, body=b"BAD", status=200)
+        rsps.add(responses.GET, mock_link, body=b"KMZDATA", status=200)
+
+        downloader.download()
+
+    assert mock_link in downloader.downloaded_files
+    assert mock_link not in downloader.failed_files
+    assert mock_link not in downloader.corrupted_files
+
+
+def test_download_existence_check_redownloads_on_size_mismatch(downloader, tmp_path):
+    mock_link = "http://example.com/data.kmz"
+    downloader.download_links = [mock_link]
+    downloader.remote_file_sizes = {"data.kmz": 7}
+    downloader._filehandler._verify_file_size.side_effect = FileHandler._verify_file_size
+
+    existing_file = tmp_path / "downloads" / "data.kmz"
+    existing_file.write_bytes(b"BAD")
+
+    with responses.RequestsMock() as rsps:
+        rsps.add(responses.GET, mock_link, body=b"KMZDATA", status=200)
+
+        downloader.download(check_for_existence=True)
+
+    assert mock_link in downloader.downloaded_files
+    assert existing_file.read_bytes() == b"KMZDATA"
+
 
 def test_parse_kml_simple(downloader, tmp_path):
     # Create a dummy KML file
