@@ -47,8 +47,6 @@ class HistoricalDownloader:
         :param retry: If > 0, retry failed downloads sequentially this many
          times.
         :param timeout: Timeout for both the connect and the read timeouts.
-        :param n_jobs: Number of worker threads (unused in sequential mode,
-         kept for compatibility).
         """
         self._encoding = encoding or "windows-1252"
         self._delay = delay
@@ -320,6 +318,10 @@ class HistoricalDownloader:
                 f"{len(self.corrupted_files)} files still have size mismatches"
                 f" after retries (possible corruption)."
             )
+
+        self._loghandler._write_log_file(self.downloaded_files, "downloaded_files")
+        self._loghandler._write_log_file(self.failed_files, "failed_files")
+        self._loghandler._write_log_file(self.corrupted_files, "corrupted_files")
 
     def download_station_description(self) -> None:
         """

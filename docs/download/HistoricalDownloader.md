@@ -157,6 +157,9 @@ up to `self._retry` times. On a successful retry, a link is removed from
 both `failed_files` and `corrupted_files`. If any files still have size
 mismatches after retries, a warning is logged.
 
+After all downloads (and retries) complete, three log files are written to
+`log_files_path`: `downloaded_files`, `failed_files`, and `corrupted_files`.
+
 #### Parameters
 
 - `check_for_existence` : `bool`, default=`False`

@@ -339,7 +339,6 @@ class ForecastDownloader:
             else:
                 downloaded_file_path = os.path.join(self.files_path, filename)
             downloaded_file_path = os.path.normpath(downloaded_file_path)
-            self._downloaded_files_paths.append(downloaded_file_path)
 
             expected_size = self.remote_file_sizes.get(filename)
 
@@ -347,6 +346,7 @@ class ForecastDownloader:
             if check_for_existence and os.path.exists(downloaded_file_path):
                 if self._filehandler._verify_file_size(downloaded_file_path, expected_size):
                     self._logger.info(f"Skipping {filename}, file already exists.")
+                    self._downloaded_files_paths.append(downloaded_file_path)
                     return True  # Treat as successful since the file is already present
                 self._logger.warning(
                     f"{filename} exists but size mismatch — re-downloading."
@@ -377,6 +377,7 @@ class ForecastDownloader:
                 return False
 
             self._logger.info(f"Downloaded: {filename}")
+            self._downloaded_files_paths.append(downloaded_file_path)
             return True
 
         except requests.exceptions.RequestException as e:

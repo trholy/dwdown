@@ -195,7 +195,7 @@ class TestFileHandler(unittest.TestCase):
         filtered = FileHandler._advanced_filename_filter(files, patterns=patterns)
         self.assertIn(files[0], filtered)
         self.assertIn(files[2], filtered)
-        self.assertIn(files[1], filtered)  # Because of a logic detail: file appended anyway
+        self.assertNotIn(files[1], filtered)  # level 2 not in var1's allowed set {1}
 
     def test__advanced_filename_filter_with_both(self):
         files = [

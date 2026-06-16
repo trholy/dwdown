@@ -124,6 +124,14 @@ download(
 
 Downloads files from a specified bucket based on given criteria.
 
+> **Note:** Unlike the HTTP downloaders, `OSDownloader` has no separate
+> `failed_files` list. All failures — network errors and integrity
+> mismatches alike — are collected in `corrupted_files`. Inspect
+> `downloaded_files` (remote object paths) and `corrupted_files` after a
+> run to audit results. Use `delete()` to remove the corresponding local
+> files; it operates on the internal local-path list, not on
+> `downloaded_files`.
+
 #### Parameters
 
 - `check_for_existence` : `bool`, default=`False`
@@ -181,4 +189,7 @@ Counts existing objects in the specified bucket under a given prefix.
 delete() -> None
 ```
 
-Deletes local files after successful download.
+Deletes the local files that were successfully downloaded in the most recent
+`download()` call, then removes any directories that became empty. It
+operates on local filesystem paths; `downloaded_files` (which holds remote
+object paths) is not affected.

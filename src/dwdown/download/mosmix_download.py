@@ -155,10 +155,13 @@ class MOSMIXDownloader:
          Only relevant for MOSMIX_L if fetching single stations.
         :param prefix: The prefix that filenames should start with.
         :param suffix: The suffix that filenames should end with.
-        :param include_pattern: A list of regex patterns that filenames should
-         match.
-        :param exclude_pattern: A list of regex patterns that filenames should
-         not match.
+        :param include_pattern: Substring patterns that filenames must contain
+         (all must match — AND logic). Pass a 10-digit ``YYYYMMDDhh`` token
+         (e.g. ``"2026061103"``) to select a specific forecast run; this works
+         for both single-station (``MOSMIX_L_2026061103_01001.kmz``) and
+         all-stations (``MOSMIX_L_2026061103.kmz``) filenames.
+        :param exclude_pattern: Substring patterns that filenames must not
+         contain (any match rejects the file — OR logic).
         :return: A list of download links.
         """
         

@@ -94,9 +94,14 @@ directory listing separately.
 - `suffix` : `str | None`, default=`None`
   - The suffix that filenames should end with.
 - `include_pattern` : `list[str] | None`, default=`None`
-  - A list of regex patterns that filenames should match.
+  - Substring patterns that filenames must contain (all must match — AND
+    logic). To select a specific forecast run, pass a 10-digit
+    `YYYYMMDDhh` token, e.g. `"2026061103"`. This works for both
+    single-station (`MOSMIX_L_2026061103_01001.kmz`) and all-stations
+    (`MOSMIX_L_2026061103.kmz`) filenames.
 - `exclude_pattern` : `list[str] | None`, default=`None`
-  - A list of regex patterns that filenames should not match.
+  - Substring patterns that filenames must not contain (any match rejects
+    the file — OR logic).
 
 #### Returns
 

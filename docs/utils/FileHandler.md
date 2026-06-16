@@ -179,21 +179,36 @@ _advanced_filename_filter(
 ) -> list[str]
 ```
 
-Filters remote files based on specified variables and patterns.
+Filters files by variable folder name and/or per-variable level sets.
+Each file path is expected to be structured as `…/<variable>/<filename>`;
+the parent directory name is used as the variable key.
+
+Filtering logic by case:
+
+| `variables` | `patterns` | Effect |
+|---|---|---|
+| `None` | `None` | All files pass through unchanged. |
+| provided | `None` | Keep files whose parent folder is in `variables`. |
+| `None` | provided | For folders that appear as keys in `patterns`, keep only files whose level (parsed from the filename) is in the allowed set. Files in folders not listed in `patterns` pass through. |
+| provided | provided | Keep files in `variables`; for those also in `patterns`, further restrict by level. |
 
 #### Parameters
 
 - `filenames` : `list[str]`
-  - List of filenames to filter.
+  - List of file paths to filter. Each path must include at least one
+    parent directory whose name is used as the variable key.
 - `variables` : `set[str] | list[str] | None`, default=`None`
-  - List of variables to filter by.
+  - Allowed variable folder names. Case-insensitive. Pass `None` to skip
+    variable filtering.
 - `patterns` : `dict[str, set[int] | list[int]] | None`, default=`None`
-  - Dictionary of patterns to filter by.
+  - Maps variable folder name (lower-case) to the set of integer level
+    values to keep. Files in a folder listed here are only kept if their
+    parsed level is in the set. Pass `None` to skip level filtering.
 
 #### Returns
 
 - `list[str]`
-  - List of filtered filenames.
+  - Filtered list of file paths. Each path appears at most once.
 
 #### `_verify_file_size`
 

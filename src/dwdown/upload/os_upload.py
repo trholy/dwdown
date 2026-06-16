@@ -54,7 +54,6 @@ class OSUploader:
         # Initialize Utilities and Date/Time handlers
         self._utilities = Utilities()
         self._timehandler = TimeHandler()
-        self._datehandler = DateHandler()
 
         self._loghandler = LogHandler(
             timehandler=self._timehandler,
@@ -64,6 +63,7 @@ class OSUploader:
             log_to_file=True
         )
         self._logger = self._loghandler.get_logger()
+        self._datehandler = DateHandler(log_handler=self._loghandler)
 
         # Initialize Client
         self._clienthandler = ClientHandler(
@@ -300,7 +300,9 @@ class OSUploader:
                         time.sleep(1) 
                         if self._upload_file(local_file_path, remote_path, local_md5):
                             self.uploaded_files.append(local_file_path)
-                            self.corrupted_files.remove(local_file_path)
+                            self.corrupted_files = [
+                                f for f in self.corrupted_files if f != local_file_path
+                            ]
                             break
                         retry_count += 1
                     except Exception as e:

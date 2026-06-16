@@ -93,6 +93,7 @@ class OSDownloader:
         self.remote_files = []
         self.downloaded_files = []
         self.corrupted_files = []
+        self._downloaded_files_paths: list[str] = []
 
     def _build_download_list(
             self,
@@ -225,6 +226,9 @@ class OSDownloader:
         :param additional_patterns: Additional patterns for filtering.
         :param skip_time_step_filtering_variables: Variables to skip timestep filtering.
         :param variables: List of variables to filter by.
+        :note: Unlike the HTTP downloaders, all failures (network errors and
+         integrity mismatches) are collected in ``corrupted_files``; there is
+         no separate ``failed_files`` list.
         """
         self._oshandler._ensure_bucket(self.bucket_name)
         remote_files_with_hashes = self._oshandler._fetch_existing_files(
@@ -305,6 +309,7 @@ class OSDownloader:
                 try:
                     if future.result():
                         self.downloaded_files.append(remote_path)
+                        self._downloaded_files_paths.append(local_file_path)
                     else:
                         if remote_path not in self.corrupted_files:
                              self.corrupted_files.append(remote_path)
@@ -349,7 +354,10 @@ class OSDownloader:
                             target_remote_hash, target_remote_size
                         ):
                             self.downloaded_files.append(remote_path)
-                            self.corrupted_files.remove(remote_path)
+                            self._downloaded_files_paths.append(target_local_path)
+                            self.corrupted_files = [
+                                f for f in self.corrupted_files if f != remote_path
+                            ]
                             break
                         retry_count += 1
                     except Exception as e:
@@ -386,5 +394,5 @@ class OSDownloader:
 
         :return: None
         """
-        self._filehandler._delete_files_safely(self.downloaded_files, "downloaded file")
+        self._filehandler._delete_files_safely(self._downloaded_files_paths, "downloaded file")
         self._filehandler._cleanup_empty_dirs(self.files_path)

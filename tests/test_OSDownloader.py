@@ -98,7 +98,7 @@ class TestOSDownloader:
                 assert mock_executor_instance.submit.call_count >= 1
 
     def test_delete_operation(self, downloader):
-        downloader.downloaded_files = ['file1.csv', 'file2.csv']
+        downloader._downloaded_files_paths = ['file1.csv', 'file2.csv']
         downloader.files_path = 'downloads'
         
         downloader.delete()

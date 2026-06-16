@@ -210,7 +210,8 @@ class FileHandler:
                         file_name.lower())
                     if match and int(match.group(1)) in patterns_dict[variable_folder]:
                         filtered_files.append(file_path)
-                filtered_files.append(file_path)
+                else:
+                    filtered_files.append(file_path)
 
             # Case 2: Only variables are provided
             elif patterns_dict is None and variables_set:
