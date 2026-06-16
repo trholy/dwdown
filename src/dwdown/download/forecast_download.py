@@ -118,10 +118,12 @@ class ForecastDownloader:
         self.downloaded_files = []
         self._downloaded_files_paths = []
         self.failed_files = []
+        self.corrupted_files = []
 
         self.download_links = []
         self._raw_filenames = []
         self.filtered_filenames = []
+        self.remote_file_sizes: dict[str, int] = {}
 
     def _get_filenames_from_url(self) -> list[str]:
         """
@@ -192,6 +194,28 @@ class ForecastDownloader:
         )
 
         return min(parsed_dates), max(parsed_dates)
+
+    def get_remote_file_sizes(
+            self,
+            url: str | None = None,
+            filenames: list[str] | None = None,
+    ) -> dict[str, int]:
+        """
+        Fetches remote file sizes (in bytes) from the directory index.
+
+        :param url: The URL to fetch the listing from. Defaults to the
+         instance URL.
+        :param filenames: If provided, restrict the result to these
+         filenames (matched against the href in the index). If None,
+         returns sizes for all files listed.
+        :return: A dict mapping filename to size in bytes. Directories
+         (hrefs ending in "/") and entries without a parseable size are
+         skipped.
+        """
+        response = self._session.get(url or self.url, timeout=self._timeout)
+        response.raise_for_status()
+
+        return self._filehandler._parse_remote_file_sizes(response.content, filenames)
 
     @staticmethod
     def _set_grid_filter(grid: str | None) -> list:
@@ -280,6 +304,13 @@ class ForecastDownloader:
         self._raw_filenames = filenames
         self.filtered_filenames = filtered_filenames
 
+        try:
+            basenames = [os.path.basename(link) for link in self.download_links]
+            self.remote_file_sizes = self.get_remote_file_sizes(filenames=basenames)
+        except requests.exceptions.RequestException as e:
+            self._logger.warning(f"Failed to fetch remote file sizes: {e}")
+            self.remote_file_sizes = {}
+
         return self.download_links
 
     def _download_file(
@@ -310,10 +341,16 @@ class ForecastDownloader:
             downloaded_file_path = os.path.normpath(downloaded_file_path)
             self._downloaded_files_paths.append(downloaded_file_path)
 
+            expected_size = self.remote_file_sizes.get(filename)
+
             # Check if file already exists
             if check_for_existence and os.path.exists(downloaded_file_path):
-                self._logger.info(f"Skipping {filename}, file already exists.")
-                return True  # Treat as successful since the file is already present
+                if self._filehandler._verify_file_size(downloaded_file_path, expected_size):
+                    self._logger.info(f"Skipping {filename}, file already exists.")
+                    return True  # Treat as successful since the file is already present
+                self._logger.warning(
+                    f"{filename} exists but size mismatch — re-downloading."
+                )
 
             # Respect the delay between downloads
             if self._delay > 0:
@@ -328,6 +365,16 @@ class ForecastDownloader:
             with open(downloaded_file_path, "wb") as file:
                 for chunk in response.iter_content(1024):
                     file.write(chunk)
+
+            if not self._filehandler._verify_file_size(downloaded_file_path, expected_size):
+                local_size = os.path.getsize(downloaded_file_path)
+                self._logger.warning(
+                    f"Size mismatch for {filename}: expected {expected_size},"
+                    f" got {local_size} (possible corruption)."
+                )
+                if link not in self.corrupted_files:
+                    self.corrupted_files.append(link)
+                return False
 
             self._logger.info(f"Downloaded: {filename}")
             return True
@@ -387,6 +434,8 @@ class ForecastDownloader:
                         if self._download_file(link, check_for_existence):
                             self.downloaded_files.append(link)
                             self.failed_files.remove(link)  # Remove from failed list
+                            if link in self.corrupted_files:
+                                self.corrupted_files.remove(link)
                             break  # Exit retry loop if download succeeds
                         retry_count += 1
                     except Exception as e:
@@ -407,6 +456,12 @@ class ForecastDownloader:
             else:
                 self._logger.info("All downloads completed successfully.")
 
+        if self.corrupted_files:
+            self._logger.warning(
+                f"{len(self.corrupted_files)} files still have size mismatches"
+                f" after retries (possible corruption)."
+            )
+
         variable = self._get_variable_from_link(self.url)
 
         self._loghandler._write_log_file(
@@ -414,6 +469,9 @@ class ForecastDownloader:
         )
         self._loghandler._write_log_file(
             self.failed_files, "failed_files", variable
+        )
+        self._loghandler._write_log_file(
+            self.corrupted_files, "corrupted_files", variable
         )
 
     def delete(self) -> None:

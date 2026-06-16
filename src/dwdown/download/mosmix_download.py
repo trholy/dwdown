@@ -95,7 +95,9 @@ class MOSMIXDownloader:
         self.downloaded_files = []
         self._downloaded_files_paths = []
         self.failed_files = []
+        self.corrupted_files = []
         self.download_links = []
+        self.remote_file_sizes: dict[str, int] = {}
 
     def _get_filenames_from_url(self, url: str) -> list[str]:
         """
@@ -118,6 +120,25 @@ class MOSMIXDownloader:
         except requests.exceptions.RequestException as e:
             self._logger.error(f"Failed to fetch filenames from {url}: {e}")
             return []
+
+    def get_remote_file_sizes(
+            self,
+            url: str,
+            filenames: list[str] | None = None,
+    ) -> dict[str, int]:
+        """
+        Fetches remote file sizes (in bytes) from a directory index.
+
+        :param url: The URL of the directory listing to fetch sizes from.
+        :param filenames: If provided, restrict the result to these
+         filenames (matched against the href in the index). If None,
+         returns sizes for all files listed.
+        :return: A dict mapping filename to size in bytes.
+        """
+        response = self._session.get(url, timeout=self._timeout)
+        response.raise_for_status()
+
+        return self._filehandler._parse_remote_file_sizes(response.content, filenames)
 
     def get_links(
             self,
@@ -142,23 +163,33 @@ class MOSMIXDownloader:
         """
         
         target_urls = []
-        
+        self.remote_file_sizes = {}
+
         # Logic for URL construction
         if self.mosmix_type == "MOSMIX_L" and station_ids:
              # For MOSMIX_L with station IDs, we look into single_stations/{id}/kml/
-             
+
              padded_ids = [str(sid).zfill(5) for sid in station_ids]
              for pid in padded_ids:
                  # Construct URL for this station
                  station_url = urljoin(self._base_url, f"single_stations/{pid}/kml/")
-                 
+
                  # Fetch files for this station
                  filenames = self._get_filenames_from_url(station_url)
-                 
+
                  if filenames:
                      # Add full URLs
                      full_urls = [urljoin(station_url, f) for f in filenames]
                      target_urls.extend(full_urls)
+
+                     try:
+                         self.remote_file_sizes.update(
+                             self.get_remote_file_sizes(station_url, filenames=filenames)
+                         )
+                     except requests.exceptions.RequestException as e:
+                         self._logger.warning(
+                             f"Failed to fetch remote file sizes from {station_url}: {e}"
+                         )
                  else:
                      self._logger.warning(
                          f"No files found for station {pid} at {station_url}"
@@ -168,11 +199,20 @@ class MOSMIXDownloader:
              # For MOSMIX_S, MOSMIX-SNOW_S, or MOSMIX_L without specific stations,
              # we default to 'all_stations/kml/'
              all_stations_url = urljoin(self._base_url, "all_stations/kml/")
-             
+
              filenames = self._get_filenames_from_url(all_stations_url)
              if filenames:
                  full_urls = [urljoin(all_stations_url, f) for f in filenames]
                  target_urls.extend(full_urls)
+
+                 try:
+                     self.remote_file_sizes.update(
+                         self.get_remote_file_sizes(all_stations_url, filenames=filenames)
+                     )
+                 except requests.exceptions.RequestException as e:
+                     self._logger.warning(
+                         f"Failed to fetch remote file sizes from {all_stations_url}: {e}"
+                     )
              else:
                   self._logger.warning(f"No files found at {all_stations_url}")
 
@@ -209,11 +249,17 @@ class MOSMIXDownloader:
             filename = os.path.basename(link)
             downloaded_file_path = os.path.join(self.files_path, filename)
             downloaded_file_path = os.path.normpath(downloaded_file_path)
-            
+
+            expected_size = self.remote_file_sizes.get(filename)
+
             if check_for_existence and os.path.exists(downloaded_file_path):
-                self._logger.info(f"Skipping {filename}, file already exists.")
-                self._downloaded_files_paths.append(downloaded_file_path)
-                return True
+                if self._filehandler._verify_file_size(downloaded_file_path, expected_size):
+                    self._logger.info(f"Skipping {filename}, file already exists.")
+                    self._downloaded_files_paths.append(downloaded_file_path)
+                    return True
+                self._logger.warning(
+                    f"{filename} exists but size mismatch — re-downloading."
+                )
 
             if self._delay > 0:
                 time.sleep(self._delay)
@@ -226,6 +272,16 @@ class MOSMIXDownloader:
             with open(downloaded_file_path, "wb") as file:
                 for chunk in response.iter_content(1024):
                     file.write(chunk)
+
+            if not self._filehandler._verify_file_size(downloaded_file_path, expected_size):
+                local_size = os.path.getsize(downloaded_file_path)
+                self._logger.warning(
+                    f"Size mismatch for {filename}: expected {expected_size},"
+                    f" got {local_size} (possible corruption)."
+                )
+                if link not in self.corrupted_files:
+                    self.corrupted_files.append(link)
+                return False
 
             self._logger.info(f"Downloaded: {filename}")
             self._downloaded_files_paths.append(downloaded_file_path)
@@ -265,10 +321,12 @@ class MOSMIXDownloader:
                          if self._download_file(link, check_for_existence):
                              self.downloaded_files.append(link)
                              self.failed_files.remove(link)
+                             if link in self.corrupted_files:
+                                 self.corrupted_files.remove(link)
                              success = True
                              break
                          retry_count += 1
-                    
+
                     if not success:
                          self._logger.error(
                              f"Permanently failed to download {link} after retries."
@@ -284,6 +342,12 @@ class MOSMIXDownloader:
         )
         if self.failed_files:
              self._logger.warning(f"{len(self.failed_files)} files failed to download.")
+
+        if self.corrupted_files:
+            self._logger.warning(
+                f"{len(self.corrupted_files)} files still have size mismatches"
+                f" after retries (possible corruption)."
+            )
 
     def extract(
             self,

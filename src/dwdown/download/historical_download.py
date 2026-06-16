@@ -101,7 +101,9 @@ class HistoricalDownloader:
         self.downloaded_files = []
         self._downloaded_files_paths = []
         self.failed_files = []
+        self.corrupted_files = []
         self.download_links = []
+        self.remote_file_sizes: dict[str, int] = {}
 
     def _get_filenames_from_url(self) -> list[str]:
         """
@@ -118,6 +120,26 @@ class HistoricalDownloader:
         except requests.exceptions.RequestException as e:
             self._logger.error(f"Failed to fetch filenames from {self._base_url}: {e}")
             return []
+
+    def get_remote_file_sizes(
+            self,
+            url: str | None = None,
+            filenames: list[str] | None = None,
+    ) -> dict[str, int]:
+        """
+        Fetches remote file sizes (in bytes) from the directory index.
+
+        :param url: The URL to fetch the listing from. Defaults to
+         ``self._base_url``.
+        :param filenames: If provided, restrict the result to these
+         filenames (matched against the href in the index). If None,
+         returns sizes for all files listed.
+        :return: A dict mapping filename to size in bytes.
+        """
+        response = self._session.get(url or self._base_url, timeout=self._timeout)
+        response.raise_for_status()
+
+        return self._filehandler._parse_remote_file_sizes(response.content, filenames)
 
     def get_links(
             self,
@@ -166,6 +188,14 @@ class HistoricalDownloader:
         full_urls = [urljoin(self._base_url, file) for file in filtered_filenames]
 
         self.download_links = full_urls
+
+        try:
+            basenames = [os.path.basename(link) for link in self.download_links]
+            self.remote_file_sizes = self.get_remote_file_sizes(filenames=basenames)
+        except requests.exceptions.RequestException as e:
+            self._logger.warning(f"Failed to fetch remote file sizes: {e}")
+            self.remote_file_sizes = {}
+
         return self.download_links
 
     def _download_file(
@@ -186,12 +216,18 @@ class HistoricalDownloader:
             filename = os.path.basename(link)
             downloaded_file_path = os.path.join(self.files_path, filename)
             downloaded_file_path = os.path.normpath(downloaded_file_path)
-            
+
+            expected_size = self.remote_file_sizes.get(filename)
+
             # Check if file already exists
             if check_for_existence and os.path.exists(downloaded_file_path):
-                self._logger.info(f"Skipping {filename}, file already exists.")
-                self._downloaded_files_paths.append(downloaded_file_path)
-                return True
+                if self._filehandler._verify_file_size(downloaded_file_path, expected_size):
+                    self._logger.info(f"Skipping {filename}, file already exists.")
+                    self._downloaded_files_paths.append(downloaded_file_path)
+                    return True
+                self._logger.warning(
+                    f"{filename} exists but size mismatch — re-downloading."
+                )
 
             # Respect the delay between downloads
             if self._delay > 0:
@@ -205,6 +241,16 @@ class HistoricalDownloader:
             with open(downloaded_file_path, "wb") as file:
                 for chunk in response.iter_content(1024):
                     file.write(chunk)
+
+            if not self._filehandler._verify_file_size(downloaded_file_path, expected_size):
+                local_size = os.path.getsize(downloaded_file_path)
+                self._logger.warning(
+                    f"Size mismatch for {filename}: expected {expected_size},"
+                    f" got {local_size} (possible corruption)."
+                )
+                if link not in self.corrupted_files:
+                    self.corrupted_files.append(link)
+                return False
 
             self._logger.info(f"Downloaded: {filename}")
             self._downloaded_files_paths.append(downloaded_file_path)
@@ -247,10 +293,12 @@ class HistoricalDownloader:
                          if self._download_file(link, check_for_existence):
                              self.downloaded_files.append(link)
                              self.failed_files.remove(link)
+                             if link in self.corrupted_files:
+                                 self.corrupted_files.remove(link)
                              success = True
                              break
                          retry_count += 1
-                    
+
                     if not success:
                          self._logger.error(
                              f"Permanently failed to download {link} after retries."
@@ -266,6 +314,12 @@ class HistoricalDownloader:
         )
         if self.failed_files:
              self._logger.warning(f"{len(self.failed_files)} files failed to download.")
+
+        if self.corrupted_files:
+            self._logger.warning(
+                f"{len(self.corrupted_files)} files still have size mismatches"
+                f" after retries (possible corruption)."
+            )
 
     def download_station_description(self) -> None:
         """

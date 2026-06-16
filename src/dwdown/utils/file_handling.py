@@ -6,6 +6,8 @@ import os
 import re
 from typing import TYPE_CHECKING
 
+from lxml import html
+
 from dwdown.utils.general_utilis import Utilities
 
 if TYPE_CHECKING:
@@ -229,6 +231,55 @@ class FileHandler:
                         filtered_files.append(file_path)
 
         return filtered_files
+
+    @staticmethod
+    def _verify_file_size(file_path: str, expected_size: int | None) -> bool:
+        """
+        Verifies that a local file's size matches an expected size.
+
+        :param file_path: The path to the local file.
+        :param expected_size: The expected size in bytes, or None if unknown.
+        :return: True if expected_size is None (nothing to check) or if the
+         local file's size matches expected_size, False otherwise.
+        """
+        if expected_size is None:
+            return True
+        return os.path.getsize(file_path) == expected_size
+
+    @staticmethod
+    def _parse_remote_file_sizes(
+            content: bytes,
+            filenames: list[str] | None = None,
+    ) -> dict[str, int]:
+        """
+        Parses an Apache directory index (``<pre>``-formatted) into a mapping
+        of filename to size in bytes.
+
+        :param content: The raw HTML content of the directory listing.
+        :param filenames: If provided, restrict the result to these
+         filenames (matched against the href in the index). If None,
+         returns sizes for all files listed.
+        :return: A dict mapping filename to size in bytes. Directories
+         (hrefs ending in "/") and entries without a parseable size are
+         skipped.
+        """
+        tree = html.fromstring(content)
+        links = tree.xpath("//pre/a")
+
+        file_sizes: dict[str, int] = {}
+        for link in links:
+            href = link.get("href", "")
+            if not href or href.endswith("/"):
+                continue
+
+            match = re.search(r"(\d+)\s*$", (link.tail or "").strip())
+            if match:
+                file_sizes[href] = int(match.group(1))
+
+        if filenames is not None:
+            file_sizes = {k: v for k, v in file_sizes.items() if k in filenames}
+
+        return file_sizes
 
     @staticmethod
     def _calculate_md5(file_path: str) -> str:
