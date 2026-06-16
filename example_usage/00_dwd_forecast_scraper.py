@@ -11,15 +11,19 @@ for variable in variables:
     # Initialize ForecastDownloader
     dwd_downloader = ForecastDownloader(
         url=f"https://opendata.dwd.de/weather/nwp/icon-d2/grib/09/{variable}/",
-        retry=0,  # Dont retry failed downloads (formerly restart_failed_downloads)
-        delay=0.1,  # 0.1 seconds delay between downloads
-        n_jobs=4,  # Use 4 concurrent workers (formerly workers)
-        files_path=f"download_files/09/{variable}",  # Path for downloaded files (formerly download_path)
-        log_files_path="log_files"  # Path for log files
+        retry=0,
+        delay=0.1,
+        n_jobs=4,
+        files_path=f"download_files/09/{variable}",
+        log_files_path="log_files"
     )
 
     # Fetch download links
-    dwd_downloader.get_links(exclude_pattern=["icosahedral"])
+    # timesteps: explicit list of integer forecast hours to include; None = no filter
+    dwd_downloader.get_links(
+        exclude_pattern=["icosahedral"],
+        timesteps=list(range(49)),  # hours 0–48
+    )
 
     # Download files
     dwd_downloader.download(check_for_existence=True)
@@ -27,3 +31,4 @@ for variable in variables:
     # Print status after download
     print("Successfully downloaded files:", dwd_downloader.downloaded_files)
     print("Failed downloads:", dwd_downloader.failed_files)
+    print("Download might be corrupted:", dwd_downloader.corrupted_files)

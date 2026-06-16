@@ -1,41 +1,43 @@
 from dwdown.download import MOSMIXDownloader
 
-# Initialize MOSMIX_Downloader
-# mosmix_type can be "MOSMIX_L" (single stations available) or "MOSMIX_S" (all stations)
+# Initialize MOSMIXDownloader
+# mosmix_type can be "MOSMIX_L" (single-station files) or "MOSMIX_S" (all-stations files)
 scraper = MOSMIXDownloader(
-    mosmix_type="MOSMIX_L",              
-    base_url=None,                       # Base URL constructed automatically based on type
-    files_path=None,                     # Path for downloaded files (defaults to download_files)
-    extracted_files_path=None,           # Path for extracted files (defaults to extracted_files)
-    log_files_path="log_files",          # Path for log files
-    delay=1,                             # 1 second delay between downloads
-    retry=0,                             # Don't retry failed downloads
-    timeout=30                           # 30 second timeout for requests
+    mosmix_type="MOSMIX_L",
+    base_url=None,             # Base URL constructed automatically based on mosmix_type
+    files_path=None,           # Path for downloaded files (defaults to download_files)
+    extracted_files_path=None, # Path for extracted files (defaults to extracted_files)
+    log_files_path="log_files",
+    delay=1,
+    retry=0,
+    timeout=30
 )
 
-# Get download links for specific stations
-# For MOSMIX_L, we can specify station IDs. 
-# Station "01001" is Jan Mayen (as an example)
+# Get download links for a specific station.
+# For MOSMIX_L, station_ids selects individual station files.
+# To pin a specific forecast run, pass a YYYYMMDDhh token via include_pattern —
+# e.g. include_pattern=["2026061109"] matches MOSMIX_L_2026061109_01001.kmz
+# (single-station) and MOSMIX_L_2026061109.kmz (all-stations) alike.
+# Omit include_pattern to download the latest available run.
 links = scraper.get_links(
-    station_ids=['01001'],
-    # prefix/suffix can also be used if needed, but usually redundant with station_ids logic
+    station_ids=['01001'],  # Jan Mayen — only relevant for MOSMIX_L
 )
 print(f"Found {len(links)} links:", links)
 
-# Download files
-# By default checks for existence and skips if present
+# Download files — post-download size is verified against DWD-reported size
 scraper.download(check_for_existence=True)
 
-# Unpack KMZ files
-# Unpacks .kmz files to .kml in extracted_files_path
+# Print status after download
+print("Successfully downloaded files:", scraper.downloaded_files)
+print("Failed downloads:", scraper.failed_files)
+print("Download might be corrupted:", scraper.corrupted_files)
+
+# Unpack KMZ files to KML
 scraper.extract(check_for_existence=True)
 
-# Read and save data as CSV
-# Parses the KML files and converts them to DataFrames
-# save_as_csv=True saves a CSV copy in the extracted folder
+# Read KML data into DataFrames
 data = scraper.read_data(save_as_csv=True)
 
-# Print result summary
 if data:
     for filename, df in data.items():
         print(f"Processed {filename}:")

@@ -1,17 +1,17 @@
 from dwdown.processing import DataMerger, GribFileManager
 
 
-# Initialize the GribFileManager (formerly DataProcessor)
+# Initialize GribFileManager
 processor = GribFileManager(
-    files_path="download_files",  # Path for files to process (formerly search_path)
-    extracted_files_path="extracted_files",  # Path for extracted files (formerly extraction_path)
-    converted_files_path="csv_files",  # Path for CSV files
+    files_path="download_files",          # Directory containing .bz2/.grib2 files
+    extracted_files_path="extracted_files",
+    converted_files_path="csv_files",
 )
 
-# Retrieve the filenames that have been downloaded
+# Retrieve downloaded filenames
 file_names = processor.get_filenames()
 
-# Convert downloaded files into CSV format
+# Decompress BZ2, convert GRIB2 to CSV, and optionally apply a geographic bounding box
 processor.get_csv(
     file_names=file_names,
     apply_geo_filtering=True,
@@ -29,28 +29,26 @@ variables = [
     'smi',
 ]
 
-# External mapping dictionary
+# Mapping from DWD variable names to CF-convention names
 mapping_dictionary = {
     'aswdifd_s': 'ASWDIFD_S',
     'relhum': 'r',
     'smi': 'SMI',
 }
 
-# Pattern selection for known variables
+# Per-variable level filter: only keep files whose level is in the given set
 additional_patterns = {
     "relhum": [200, 975, 1000],
     "smi": [0, 9, 27],
 }
 
-# Initialize DataMerger (formerly DataEditor)
+# Initialize DataMerger
 data_editor = DataMerger(
     files_path='csv_files/09/',
-    required_columns={
-        'latitude', 'longitude', 'valid_time'
-    },
+    required_columns={'latitude', 'longitude', 'valid_time'},
     join_method='inner',
     mapping_dictionary=mapping_dictionary,
-    additional_patterns=additional_patterns, # formerly additional_pattern_selection
+    additional_patterns=additional_patterns,
 )
 
 df = data_editor.merge(

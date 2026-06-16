@@ -1,26 +1,24 @@
 # dwdown
 
-`dwdown` is a Python package designed to download weather forecast data from the Deutscher Wetterdienst (DWD), process it, and upload it to a Object Storage Server. It supports downloading forecast files, uploading them to Object Storage, and processing them for analysis. Furthermore it keeps you informed about the status of downloads, uploads, and any errors.
+`dwdown` is a Python package for downloading weather forecast and historical observation data from the Deutscher Wetterdienst (DWD) open data server, processing GRIB2 files, and uploading results to an S3-compatible object storage (e.g. MinIO). It handles parallel transfers, post-download integrity verification, and status notifications out of the box.
 
 ## Features
 
-- **ForecastDownloader**: Fetch weather forecast data from the DWD open data server.
-- **HistoricalDownloader**: Fetch historical observation data from the DWD open data server.
-- **MOSMIXDownloader**: Fetch MOSMIX forecast data from the DWD open data server.
-- **OSDownloader**: Download files from a S3 compatible / [MinIO object storage server](https://github.com/minio/minio).
-- **OSUploader**: Upload downloaded data to a S3 compatible / MinIO object storage server with parallel uploads and data integrity checks.
-- **GribFileManager**: Extract BZ2 archives and convert GRIB2 files to CSV format.
-- **DataMerger**: Filter and merge CSV dataframes.
-- **Notifier**: Receive status messages of downloads, uploads, and any errors from a [Gotify server](https://github.com/gotify).
-- **Logging**: Automatically log download and upload activities, and handle errors gracefully.
-- **Parallel Processing**: Download, upload, and process files in parallel for faster performance.
+- **ForecastDownloader**: Download NWP forecast files (ICON, ICON-D2, etc.) from the DWD open data server with timestep filtering; post-download file size is verified against the DWD-reported size.
+- **HistoricalDownloader**: Download historical climate observation archives; post-download file size is verified against the DWD-reported size.
+- **MOSMIXDownloader**: Download MOSMIX point-forecast files (MOSMIX_L, MOSMIX_S, MOSMIX-SNOW_S); post-download file size is verified against the DWD-reported size.
+- **OSUploader**: Upload files to S3-compatible / MinIO object storage with parallel workers and S3-compatible ETag integrity verification (size pre-check + composite hash).
+- **OSDownloader**: Download files from an S3-compatible / [MinIO](https://github.com/minio/minio) object storage with parallel workers and S3-compatible ETag integrity verification (size pre-check + composite hash).
+- **GribFileManager**: Decompress BZ2 archives and convert GRIB2 files to CSV format.
+- **DataMerger**: Filter and merge CSV dataframes across variables and levels.
+- **Notifier**: Receive status messages for downloads, uploads, and errors via a [Gotify server](https://github.com/gotify).
+- **Logging**: Automatically write per-run log files for downloaded, failed, and corrupted file lists.
+- **Parallel processing**: Download and upload files in parallel with configurable worker counts; file processing is not - feel free to implement. ;)
 
 ## Installation
 
-You can install `dwdown` via pip:
-
 ```bash
-git clone https://github.com/trholy/dwdown.git 
+git clone https://github.com/trholy/dwdown.git
 
 pip install .
 ```
@@ -31,7 +29,9 @@ Read the documentation on [GitLab Pages](https://to82lod.gitpages.uni-jena.de/dw
 
 ## Usage
 
-### HistoricalDownloader: Fetch historical observation data from the DWD open data server.
+### HistoricalDownloader
+
+Fetch [historical observations](https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/daily/kl/historical/) from german weather stations.
 
 ```python
 from dwdown.download import HistoricalDownloader
@@ -39,12 +39,12 @@ from dwdown.download import HistoricalDownloader
 
 # Initialize HistoricalDownloader
 scraper = HistoricalDownloader(
-    base_url=None,                       # Base URL for historical data (to be set)
-    files_path=None,                     # Path for downloaded files
-    extracted_files_path=None,           # Path for extracted files
+    base_url=None,                       # Base URL for historical data (defaults to DWD open data)
+    files_path=None,                     # Path for downloaded files (defaults to download_files)
+    extracted_files_path=None,           # Path for extracted files (defaults to extracted_files)
     log_files_path="log_files",          # Path for log files
-    encoding=None,                       # File encoding (to be set)
-    station_description_file_name=None,  # Station description filename
+    encoding=None,                       # Encoding for station description files (defaults to windows-1252)
+    station_description_file_name=None,  # Station description filename (uses DWD default)
     delay=1,                             # 1 second delay between downloads
     retry=0,                             # Don't retry failed downloads
     timeout=30                           # 30 second timeout for requests
@@ -59,13 +59,13 @@ print(station_descriptions)
 
 # Get download links for specific stations
 links = scraper.get_links(
-    station_ids=['00001','00003'],   # Get links for stations 1 and 3
-    prefix="tageswerte_KL",          # File prefix for daily weather data
-    suffix="_hist.zip"               # File suffix for historical zip files
+    station_ids=['00001', '00003'],  # Zero-padded 5-digit station IDs
+    prefix="tageswerte_KL",         # File prefix for daily weather data
+    suffix="_hist.zip"              # File suffix for historical zip files
 )
 print(links)
 
-# Download files
+# Download files — post-download size is verified against DWD-reported size
 scraper.download(check_for_existence=True)
 
 # Print status after download
@@ -81,31 +81,38 @@ df = scraper.read_data(save_as_csv=True)
 print(df)
 ```
 
-### MOSMIXDownloader: Fetch MOSMIX forecast data from the DWD open data server.
+### MOSMIXDownloader
+
+Fetch [MOSMIX forecasts](https://opendata.dwd.de/weather/local_forecasts/mos/) based on global weather models and that uses statistical downscaling for land-based climate stations based on their historical observations.
 
 ```python
 from dwdown.download import MOSMIXDownloader
 
 # Initialize MOSMIXDownloader
+# mosmix_type can be "MOSMIX_L" (single-station files) or "MOSMIX_S" (all-stations files)
 scraper = MOSMIXDownloader(
     mosmix_type="MOSMIX_L",
-    base_url=None,  # Base URL constructed automatically based on type
-    files_path=None,  # Path for downloaded files (defaults to download_files)
-    extracted_files_path=None,
-    # Path for extracted files (defaults to extracted_files)
-    log_files_path="log_files",  # Path for log files
-    delay=1,  # 1 second delay between downloads
-    retry=0,  # Don't retry failed downloads
-    timeout=30  # 30 second timeout for requests
+    base_url=None,             # Base URL constructed automatically based on mosmix_type
+    files_path=None,           # Path for downloaded files (defaults to download_files)
+    extracted_files_path=None, # Path for extracted files (defaults to extracted_files)
+    log_files_path="log_files",
+    delay=1,
+    retry=0,
+    timeout=30
 )
 
-# Get download links for specific stations
+# Get download links for a specific station.
+# For MOSMIX_L, station_ids selects individual station files.
+# To pin a specific forecast run, pass a YYYYMMDDhh token via include_pattern —
+# e.g. include_pattern=["2026061109"] matches MOSMIX_L_2026061109_01001.kmz
+# (single-station) and MOSMIX_L_2026061109.kmz (all-stations) alike.
+# Omit include_pattern to download the latest available run.
 links = scraper.get_links(
-    station_ids=['01001']
+    station_ids=['01001'],  # Jan Mayen — only relevant for MOSMIX_L
 )
 print(f"Found {len(links)} links:", links)
 
-# Download files
+# Download files — post-download size is verified against DWD-reported size
 scraper.download(check_for_existence=True)
 
 # Print status after download
@@ -113,13 +120,12 @@ print("Successfully downloaded files:", scraper.downloaded_files)
 print("Failed downloads:", scraper.failed_files)
 print("Download might be corrupted:", scraper.corrupted_files)
 
-# Unpack KMZ files
+# Unpack KMZ files to KML
 scraper.extract(check_for_existence=True)
 
-# Read and save data as CSV
+# Read KML data into DataFrames
 data = scraper.read_data(save_as_csv=True)
 
-# Print result summary
 if data:
     for filename, df in data.items():
         print(f"Processed {filename}:")
@@ -128,13 +134,12 @@ else:
     print("No data processed.")
 ```
 
-### ForecastDownloader: Fetch weather forecast data from the DWD open data server.
+### ForecastDownloader
 
-The `ForecastDownloader` class allows you to download weather forecast files from the DWD open data server.
+Fetch [numerical weather predictions (NWP)](https://opendata.dwd.de/weather/nwp/) from DWD.
 
 ```python
 from dwdown.download import ForecastDownloader
-
 
 variables = [
     'aswdifd_s',
@@ -147,15 +152,19 @@ for variable in variables:
     # Initialize ForecastDownloader
     dwd_downloader = ForecastDownloader(
         url=f"https://opendata.dwd.de/weather/nwp/icon-d2/grib/09/{variable}/",
-        retry=0,  # Dont retry failed downloads (formerly restart_failed_downloads)
-        delay=0.1,  # 0.1 seconds delay between downloads
-        n_jobs=4,  # Use 4 concurrent workers (formerly workers)
-        files_path=f"download_files/09/{variable}",  # Path for downloaded files (formerly download_path)
-        log_files_path="log_files"  # Path for log files
+        retry=0,
+        delay=0.1,
+        n_jobs=4,
+        files_path=f"download_files/09/{variable}",
+        log_files_path="log_files"
     )
 
     # Fetch download links
-    dwd_downloader.get_links(exclude_pattern=["icosahedral"])
+    # timesteps: explicit list of integer forecast hours to include; None = no filter
+    dwd_downloader.get_links(
+        exclude_pattern=["icosahedral"],
+        timesteps=list(range(49)),  # hours 0–48
+    )
 
     # Download files
     dwd_downloader.download(check_for_existence=True)
@@ -166,28 +175,29 @@ for variable in variables:
     print("Download might be corrupted:", dwd_downloader.corrupted_files)
 ```
 
-### OSUploader: Upload Data to Object Storage
+### OSUploader
 
-The `OSUploader` class helps upload files to a [MinIO object storage server](https://github.com/minio/minio) or any S3-compatible storage, ensuring data integrity with MD5 hash verification.
+The `OSUploader` class uploads files to a [MinIO](https://github.com/minio/minio) or any S3-compatible storage. After each transfer, integrity is verified via S3-compatible ETag (size pre-check + composite hash matching MinIO's multipart ETag algorithm).
 
 ```python
 from dwdown.upload import OSUploader
-
 
 # Initialize OSUploader
 uploader = OSUploader(
     endpoint="your-minio-sever.com",
     access_key="your-access-key",
     secret_key="your-secret-key",
-    files_path="download_files",  # Path for files to upload
-    bucket_name="weather-forecasts",  # Name of the minio bucket
-    secure=False,  # If "true" API requests will be secure (HTTPS), and insecure (HTTP) otherwise
-    log_files_path="log_files",  # Path for log files
-    n_jobs=4  # Use 4 concurrent workers
+    files_path="download_files",     # Local directory containing files to upload
+    bucket_name="weather-forecasts", # Target bucket
+    secure=False,                    # True for HTTPS, False for HTTP
+    log_files_path="log_files",
+    n_jobs=4                         # Parallel upload workers
 )
 
-# Upload files to MinIO
+# Upload files — integrity is verified via S3-compatible ETag (size pre-check + composite hash)
 uploader.upload()
+
+# Delete local files that were successfully uploaded
 uploader.delete()
 
 # Print status after upload
@@ -195,53 +205,57 @@ print("Successfully uploaded files:", uploader.uploaded_files)
 print("Upload might be corrupted:", uploader.corrupted_files)
 ```
 
-### OSDownloader: Download Data from Object Storage
+### OSDownloader
 
-The `OSDownloader` class helps you download files from a [MinIO object storage server](https://github.com/minio/minio) or any S3-compatible storage.
+The `OSDownloader` class downloads files from a [MinIO](https://github.com/minio/minio) or any S3-compatible storage. Integrity is verified via S3-compatible ETag after each transfer. Note that unlike the HTTP downloaders, there is no separate `failed_files` list — all failures (network errors and integrity mismatches) are collected in `corrupted_files`.
 
 ```python
 from dwdown.download import OSDownloader
-
 
 # Initialize OSDownloader
 minio_downloader = OSDownloader(
     endpoint="your-minio-sever.com",
     access_key="your-access-key",
     secret_key="your-secret-key",
-    files_path="download_files",  # Path for files to download
-    bucket_name="weather-forecasts",  # Name of the minio bucket
-    secure=False,  # If "true" API requests will be secure (HTTPS), and insecure (HTTP) otherwise
-    log_files_path="log_files",  # Path for log files
-    n_jobs=4  # Use 4 concurrent workers
+    files_path="download_files",     # Local directory to save downloaded files
+    bucket_name="weather-forecasts", # Source bucket
+    secure=False,                    # True for HTTPS, False for HTTP
+    log_files_path="log_files",
+    n_jobs=4                         # Parallel download workers
 )
 
-# Download files from MinIO
-minio_downloader.download()
+# Download files — integrity is verified via S3-compatible ETag (size pre-check + composite hash)
+minio_downloader.download(check_for_existence=True)
 
-# Print status after upload
+# Print status after download
+# Note: OSDownloader has no separate failed_files list — all failures
+# (network errors and integrity mismatches) are collected in corrupted_files.
 print("Successfully downloaded files:", minio_downloader.downloaded_files)
 print("Download might be corrupted:", minio_downloader.corrupted_files)
+
+# Delete local files that were successfully downloaded
+# minio_downloader.delete()
 ```
 
-### GribFileManager & DataMerger: Process and Merge Data
+### GribFileManager & DataMerger
 
-The `GribFileManager` handles decompression and conversion of GRIB2 files, while `DataMerger` (formerly DataEditor) allows for merging and filtering CSV dataframes.
+`GribFileManager` handles decompression and conversion of GRIB2 files. `DataMerger` merges and filters the resulting CSV dataframes across variables and levels.
 
 ```python
 from dwdown.processing import DataMerger, GribFileManager
 
 
-# Initialize the GribFileManager (formerly DataProcessor)
+# Initialize GribFileManager
 processor = GribFileManager(
-    files_path="download_files",  # Path for files to process (formerly search_path)
-    extracted_files_path="extracted_files",  # Path for extracted files (formerly extraction_path)
-    converted_files_path="csv_files",  # Path for CSV files
+    files_path="download_files",          # Directory containing .bz2/.grib2 files
+    extracted_files_path="extracted_files",
+    converted_files_path="csv_files",
 )
 
-# Retrieve the filenames that have been downloaded
+# Retrieve downloaded filenames
 file_names = processor.get_filenames()
 
-# Convert downloaded files into CSV format
+# Decompress BZ2, convert GRIB2 to CSV, and optionally apply a geographic bounding box
 processor.get_csv(
     file_names=file_names,
     apply_geo_filtering=True,
@@ -251,6 +265,7 @@ processor.get_csv(
     end_lon=11.690,
 )
 
+
 # Variables to build merged dataframe from
 variables = [
     'aswdifd_s',
@@ -258,28 +273,26 @@ variables = [
     'smi',
 ]
 
-# External mapping dictionary
+# Mapping from DWD variable names to CF-convention names
 mapping_dictionary = {
     'aswdifd_s': 'ASWDIFD_S',
     'relhum': 'r',
     'smi': 'SMI',
 }
 
-# Pattern selection for known variables
+# Per-variable level filter: only keep files whose level is in the given set
 additional_patterns = {
     "relhum": [200, 975, 1000],
     "smi": [0, 9, 27],
 }
 
-# Initialize DataMerger (formerly DataEditor)
+# Initialize DataMerger
 data_editor = DataMerger(
     files_path='csv_files/09/',
-    required_columns={
-        'latitude', 'longitude', 'valid_time'
-    },
+    required_columns={'latitude', 'longitude', 'valid_time'},
     join_method='inner',
     mapping_dictionary=mapping_dictionary,
-    additional_patterns=additional_patterns, # formerly additional_pattern_selection
+    additional_patterns=additional_patterns,
 )
 
 df = data_editor.merge(
@@ -291,32 +304,29 @@ print("Processed DataFrame:", df)
 df.to_csv('processed_dataframe.csv')
 ```
 
-### Notifier: Send Status Updates
+### Notifier
 
-The `Notifier` class keeps you informed about the status of downloads, uploads, and any errors via a [Gotify server](https://github.com/gotify).
+The `Notifier` class sends status updates via a [Gotify server](https://github.com/gotify).
 
 ```python
 from minio import Minio
 from dwdown.notify import Notifier
 
 
-# Initialize Notifier
 notifier = Notifier(
-    server_url="your-gotify-sever.com",
+    server_url="your-gotify-server.com",
     token="your-access-token",
     priority=5,
-    secure=False  # Set to True if your MinIO server is HTTPS
+    secure=True
 )
 
-# Initialize minio client
 minio_client = Minio(
-    endpoint="your-minio-sever.com",
+    endpoint="your-minio-server.com",
     access_key="your-access-key",
     secret_key="your-secret-key",
-    secure=False  # Set to True if your MinIO server is HTTPS
+    secure=False
 )
 
-# List all buckets
 buckets = minio_client.list_buckets()
 
 status_dict = {}
@@ -324,23 +334,16 @@ status_dict = {}
 for bucket in buckets:
     bucket_name = bucket.name
     print(f"Processing bucket: {bucket_name}")
-
-    # List all objects in the bucket
     objects = minio_client.list_objects(bucket_name, recursive=True)
-
-    # Get number of objects in the bucket
     status_dict[bucket_name] = [len([obj.object_name for obj in objects])]
 
-# Send notification
 notifier.send_notification(
     message=status_dict,
-    script_name="download-VM"
+    script_name="downloader"
 )
 ```
 
 ## Directory Structure
-
-The package structure is as follows:
 
 ```
 ./
@@ -379,7 +382,7 @@ The package structure is as follows:
 │   ├── 00c_dwd_mosmix_scraper.py
 │   ├── 01_os_uploader.py
 │   ├── 02_os_downloader.py
-│   ├── 03_data_processing.py
+│   └── 03_data_processing.py
 ├── img
 │   └── example_workflow.png
 ├── mkdocs.yml
@@ -417,6 +420,12 @@ The package structure is as follows:
 │           ├── network_handling.py
 │           └── os_handling.py
 └── tests
+    ├── integration
+    │   ├── __init__.py
+    │   ├── test_historical_workflow.py
+    │   ├── test_mosmix_workflow.py
+    │   ├── test_nwp_forecast_workflow.py
+    │   └── test_os_workflow.py
     ├── test_ForecastDownloader.py
     ├── test_HistoricalDownloader.py
     ├── test_MOSMIXDownloader.py
@@ -428,6 +437,7 @@ The package structure is as follows:
     ├── test_mapping.py
     ├── test_network_handling.py
     ├── test_notifier.py
+    ├── test_os_handling.py
     ├── test_processing.py
     └── test_utils.py
 ```
