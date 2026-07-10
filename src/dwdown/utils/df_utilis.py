@@ -21,26 +21,20 @@ class DataFrameOperator:
             self,
             df: pd.DataFrame,
             required_columns: set[str],
-            variable: str,
-            mapping_dictionary: dict[str, str]
+            variable: str
     ) -> bool:
         """
-        Validates that the required columns exist in the DataFrame after
-         applying the mapping dictionary.
+        Validates that the required columns and the variable column exist
+         in the DataFrame.
 
         :param df: DataFrame to validate.
         :param required_columns: Set of required column names.
         :param variable: Variable column name to check.
-        :param mapping_dictionary: Dictionary to map column names.
         :return: True if all required columns exist, False otherwise.
         """
-        mapped_columns = {
-            mapping_dictionary.get(col, col) for col in required_columns
-        }
-        mapped_variable = mapping_dictionary.get(variable, variable)
-        mapped_columns.add(mapped_variable)
+        needed_columns = required_columns | {variable}
 
-        missing_columns = mapped_columns - set(df.columns)
+        missing_columns = needed_columns - set(df.columns)
         if missing_columns:
             self._logger.warning(
                 f"Missing required columns in DataFrame: {missing_columns}."
@@ -187,6 +181,56 @@ class DataFrameOperator:
         self._logger.info("Merged dataframe shape: %s", merged_df.shape)
 
         return merged_df
+
+    @staticmethod
+    def _grid_signature(
+            df: pd.DataFrame,
+            round_decimals: int | None = None
+    ) -> frozenset:
+        """
+        Builds a hashable signature of the (latitude, longitude) grid points
+        present in a DataFrame, for comparing grid identity across variables.
+
+        :param df: DataFrame containing 'latitude'/'longitude' columns.
+        :param round_decimals: Optional decimal precision to round
+         coordinates to before comparison, to tolerate float noise between
+         separately-decoded GRIB2 sources. None means exact comparison.
+        :return: A frozenset of (latitude, longitude) tuples.
+        """
+        lat = df['latitude'].round(round_decimals) if round_decimals is not None else df['latitude']
+        lon = df['longitude'].round(round_decimals) if round_decimals is not None else df['longitude']
+        return frozenset(zip(lat, lon))
+
+    def _validate_grid_identity(
+            self,
+            frames: dict[str, pd.DataFrame],
+            round_decimals: int | None = None
+    ) -> tuple[bool, dict[str, frozenset]]:
+        """
+        Validates that all given DataFrames share the identical
+        (latitude, longitude) grid.
+
+        :param frames: Mapping of variable name to its DataFrame.
+        :param round_decimals: Optional decimal precision for tolerating
+         float noise in coordinates.
+        :return: Tuple of (True if all grids match, per-variable grid
+         signatures).
+        """
+        signatures = {
+            name: self._grid_signature(df, round_decimals)
+            for name, df in frames.items()
+        }
+        reference_name, reference = next(iter(signatures.items()))
+        all_match = True
+        for name, signature in signatures.items():
+            if signature != reference:
+                all_match = False
+                self._logger.warning(
+                    "Grid mismatch for '%s': %d point(s) differ from the "
+                    "reference grid ('%s').",
+                    name, len(signature.symmetric_difference(reference)), reference_name
+                )
+        return all_match, signatures
 
     @staticmethod
     def _arrange_df(df: pd.DataFrame) -> pd.DataFrame:

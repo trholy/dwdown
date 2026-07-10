@@ -2,6 +2,7 @@ import bz2
 import glob
 import os
 import shutil
+from datetime import datetime, timezone
 
 import xarray as xr
 
@@ -10,6 +11,7 @@ from dwdown.utils.df_utilis import DataFrameOperator
 from dwdown.utils.file_handling import FileHandler
 from dwdown.utils.general_utilis import Utilities
 from dwdown.utils.log_handling import LogHandler
+from dwdown.utils.manifest_utilis import load_manifest, save_manifest
 
 
 class GribFileManager:
@@ -37,6 +39,9 @@ class GribFileManager:
             converted_files_path or "converted_files"
         )
         self.log_files_path = os.path.normpath(log_files_path or "log_files")
+        self.manifest_path = os.path.join(
+            self.converted_files_path, "_variable_mapping_manifest.json"
+        )
 
         # Initialize Utilities and Date/Time handlers
         self._utilities = Utilities()
@@ -140,6 +145,66 @@ class GribFileManager:
             )
             raise
 
+    def _record_variable_mapping(self, csv_file_path: str, grib_data) -> None:
+        """
+        Records the DWD filename-token -> real GRIB2 column name mapping
+         discovered while converting a single file into the process-wide,
+         human-readable manifest at
+         ``{converted_files_path}/_variable_mapping_manifest.json``.
+
+        This is the single source of truth documenting how a variable's
+         download-filename token (e.g. "relhum") relates to the actual
+         column cfgrib assigns once the GRIB2 file is opened (e.g. "r") -
+         discovered dynamically per conversion rather than guessed from a
+         hardcoded table.
+
+        :param csv_file_path: Path to the CSV just written.
+        :param grib_data: The xr.Dataset opened via cfgrib for this file.
+        """
+        try:
+            variable_dir = os.path.dirname(csv_file_path)
+            variable = os.path.basename(variable_dir)
+            run_dir = os.path.relpath(
+                os.path.dirname(variable_dir), self.converted_files_path
+            )
+            run = None if run_dir in (".", "") else run_dir
+            filename = os.path.basename(csv_file_path)
+
+            resolved_columns = sorted(str(v) for v in grib_data.data_vars)
+            if not resolved_columns:
+                return
+
+            _, level = self._utilities._parse_timestep_and_level(filename)
+
+            manifest = load_manifest(self.manifest_path, self._logger)
+            entry = manifest["variables"].setdefault(variable, {
+                "resolved_columns": [],
+                "runs_seen": [],
+                "levels_seen": [],
+                "sample_source_file": filename,
+            })
+
+            for column in resolved_columns:
+                if column not in entry["resolved_columns"]:
+                    entry["resolved_columns"].append(column)
+            if run and run not in entry["runs_seen"]:
+                entry["runs_seen"].append(run)
+            if level is not None and level not in entry["levels_seen"]:
+                entry["levels_seen"].append(level)
+
+            entry["conflict"] = len(entry["resolved_columns"]) > 1
+            entry["resolved_column"] = (
+                entry["resolved_columns"][0] if len(entry["resolved_columns"]) == 1 else None
+            )
+
+            manifest["generated_at"] = datetime.now(timezone.utc).isoformat()
+
+            save_manifest(self.manifest_path, manifest)
+        except Exception as e:
+            self._logger.error(
+                f"Error recording variable mapping for {csv_file_path}: {e}"
+            )
+
     def _grib_to_df(
             self,
             file_path: str,
@@ -166,6 +231,8 @@ class GribFileManager:
             if not os.path.exists(csv_file_path):
                 grib_data = xr.open_dataset(file_path, engine='cfgrib')
                 df = grib_data.to_dataframe().reset_index()
+
+                self._record_variable_mapping(csv_file_path, grib_data)
 
                 if apply_geo_filtering:
                     required_columns = {'latitude', 'longitude'}

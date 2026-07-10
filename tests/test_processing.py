@@ -5,6 +5,7 @@ import pytest
 
 from dwdown.processing.data_merging import DataMerger
 from dwdown.processing.grib_data_handling import GribFileManager
+from dwdown.utils.manifest_utilis import load_manifest
 
 
 class TestGribFileManager:
@@ -59,8 +60,8 @@ class TestGribFileManager:
             
             mock_ds = MagicMock()
             mock_df = pd.DataFrame({
-                'val': [1, 2], 
-                'latitude': [50, 51], 
+                'val': [1, 2],
+                'latitude': [50, 51],
                 'longitude': [10, 11]
             })
             
@@ -71,8 +72,9 @@ class TestGribFileManager:
             manager._dataframe_operator = mock_deps['df_op']
             mock_deps['df_op']._filter_by_coordinates.return_value = mock_df
             mock_deps['df_op']._save_as_csv.return_value = None
-            
-            # Just test it runs without error
+
+            # Just test it runs without error (manifest recording errors are
+            # caught internally and logged, never propagated)
             result = manager._grib_to_df(
                 "file.grib2", apply_geo_filtering=True,
                 start_lat=0, end_lat=10, start_lon=0, end_lon=10)
@@ -101,6 +103,55 @@ class TestGribFileManager:
         assert manager._filehandler._delete_files_safely.call_count == 3
         assert manager._filehandler._cleanup_empty_dirs.call_count == 3
 
+    def test_record_variable_mapping_writes_manifest(self, tmp_path):
+        # Real GribFileManager (only LogHandler is mocked to avoid touching
+        # real log setup) so the manifest write hits the real filesystem.
+        with patch('dwdown.processing.grib_data_handling.LogHandler'):
+            manager = GribFileManager(
+                files_path=str(tmp_path / "files"),
+                extracted_files_path=str(tmp_path / "extracted"),
+                converted_files_path=str(tmp_path / "converted"),
+                log_files_path=str(tmp_path / "logs"),
+            )
+
+        csv_path = tmp_path / "converted" / "2024010100" / "relhum" / "file_000_1000_relhum.csv"
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+
+        fake_grib_data = MagicMock()
+        fake_grib_data.data_vars = {"r": object()}
+
+        manager._record_variable_mapping(str(csv_path), fake_grib_data)
+
+        assert manager.manifest_path == str(tmp_path / "converted" / "_variable_mapping_manifest.json")
+        manifest = load_manifest(manager.manifest_path)
+        entry = manifest["variables"]["relhum"]
+        assert entry["resolved_column"] == "r"
+        assert entry["levels_seen"] == [1000]
+        assert entry["runs_seen"] == ["2024010100"]
+        assert entry["conflict"] is False
+
+    def test_record_variable_mapping_flags_conflict(self, tmp_path):
+        with patch('dwdown.processing.grib_data_handling.LogHandler'):
+            manager = GribFileManager(
+                files_path=str(tmp_path / "files"),
+                extracted_files_path=str(tmp_path / "extracted"),
+                converted_files_path=str(tmp_path / "converted"),
+                log_files_path=str(tmp_path / "logs"),
+            )
+
+        csv_path_1 = tmp_path / "converted" / "2024010100" / "relhum" / "file_000_1000_relhum.csv"
+        csv_path_2 = tmp_path / "converted" / "2024010100" / "relhum" / "file_001_1000_relhum.csv"
+        csv_path_1.parent.mkdir(parents=True, exist_ok=True)
+
+        manager._record_variable_mapping(str(csv_path_1), MagicMock(data_vars={"r": object()}))
+        manager._record_variable_mapping(str(csv_path_2), MagicMock(data_vars={"r2": object()}))
+
+        manifest = load_manifest(manager.manifest_path)
+        entry = manifest["variables"]["relhum"]
+        assert entry["conflict"] is True
+        assert entry["resolved_column"] is None
+        assert sorted(entry["resolved_columns"]) == ["r", "r2"]
+
 
 class TestDataMerger:
 
@@ -108,9 +159,8 @@ class TestDataMerger:
     def mock_deps(self):
         with patch('dwdown.processing.data_merging.LogHandler'), \
              patch('dwdown.processing.data_merging.FileHandler') as MockFileHandler, \
-             patch('dwdown.processing.data_merging.DataFrameOperator') as MockDFOp, \
-             patch('dwdown.processing.data_merging.MappingStore'):
-            
+             patch('dwdown.processing.data_merging.DataFrameOperator') as MockDFOp:
+
             mock_filehandler = MagicMock()
             MockFileHandler.return_value = mock_filehandler
             
@@ -124,15 +174,14 @@ class TestDataMerger:
 
     @pytest.fixture
     def merger(self, mock_deps):
-        return DataMerger(files_path="files")
+        return DataMerger(files_path="files", mapping_dictionary={"t_2m": "T_2M"})
 
     def test_merge_flow(self, merger, mock_deps):
-        merger._utilities._variable_mapping = MagicMock(return_value=["T_2M"])
         merger._filehandler.get_filenames.return_value = ["file_T_2M.csv"]
         merger._match_filenames_by_patterns = MagicMock(return_value=["file_T_2M.csv"])
         
         df_mock = pd.DataFrame({
-            'timestamp': ['2023-01-01'], 
+            'timestamp': ['2023-01-01'],
             'T_2M': [10],
             'latitude': [50],
             'longitude': [10],
@@ -143,22 +192,21 @@ class TestDataMerger:
         mock_deps['df_op']._filter_dataframe.return_value = df_mock
         mock_deps['df_op']._merge_dataframes.return_value = df_mock
         mock_deps['df_op']._arrange_df.return_value = df_mock
-        
-        result = merger.merge(time_step="000", variables=["T_2M"], prefix="icon", suffix=".csv")
-        
+
+        result = merger.merge(time_step="000", variables=["t_2m"], prefix="icon", suffix=".csv")
+
         assert isinstance(result, pd.DataFrame)
         mock_deps['df_op']._read_df_from_csv.assert_called()
 
     def test_process_dataframe_success(self, merger, mock_deps):
         df = pd.DataFrame({
-            'valid_time': ['2023-01-01'], 
+            'valid_time': ['2023-01-01'],
             'latitude': [50],
             'longitude': [10],
             'T_2M': [15]
         })
         merger._required_columns = {'latitude', 'longitude', 'valid_time'}
-        merger.mapping_dict = {'temperature': 'T_2M'}
-        
+
         mock_deps['df_op']._validate_columns_exist.return_value = True
         mock_deps['df_op']._parse_datetime.return_value = pd.to_datetime(['2023-01-01'])
         mock_deps['df_op']._filter_dataframe.return_value = df
@@ -171,8 +219,7 @@ class TestDataMerger:
     def test_process_dataframe_missing_columns(self, merger, mock_deps):
         df = pd.DataFrame({'value': [1, 2]})
         merger._required_columns = {'latitude', 'longitude'}
-        merger.mapping_dict = {}
-        
+
         mock_deps['df_op']._validate_columns_exist.return_value = False
         
         result = merger._process_dataframe(df, 'temp', skip_variable_validation=False)
@@ -181,20 +228,22 @@ class TestDataMerger:
 
     def test_match_filenames_by_patterns_with_pattern(self, merger):
         merger.additional_patterns = {'temp': [100, 200]}
-        merger._utilities._extract_additional_pattern = MagicMock(side_effect=[100, 200])
-        
+        merger._utilities._parse_timestep_and_level = MagicMock(
+            side_effect=[(0, 100), (0, 200)]
+        )
+
         files = ['file_100_temp.csv', 'file_200_temp.csv']
         result = merger._match_filenames_by_patterns(files, 'temp')
-        
+
         assert len(result) == 2
 
     def test_match_filenames_by_patterns_no_match(self, merger):
         merger.additional_patterns = {'temp': [100]}
-        merger._utilities._extract_additional_pattern = MagicMock(return_value=200)
-        
+        merger._utilities._parse_timestep_and_level = MagicMock(return_value=(0, 200))
+
         files = ['file_200_temp.csv']
         result = merger._match_filenames_by_patterns(files, 'temp')
-        
+
         assert result is None
 
     def test_delete(self, merger):
@@ -205,3 +254,33 @@ class TestDataMerger:
         
         merger._filehandler._delete_files_safely.assert_called_with(['file1.csv', 'file2.csv'], 'csv file')
         merger._filehandler._cleanup_empty_dirs.assert_called_with('test_path')
+
+    # --- variable-name resolution precedence -------------------------------
+
+    def test_resolve_variable_column_explicit_override_wins(self, merger):
+        merger._explicit_overrides = {"t_2m": "custom_col"}
+        merger._manifest = {"t_2m": {"resolved_column": "t2m"}}
+
+        assert merger._resolve_variable_column("t_2m") == "custom_col"
+
+    def test_resolve_variable_column_uses_manifest(self, merger):
+        merger._explicit_overrides = {}
+        merger._manifest = {"relhum": {"resolved_column": "r", "conflict": False}}
+
+        assert merger._resolve_variable_column("relhum") == "r"
+
+    def test_resolve_variable_column_raises_when_unresolvable(self, merger):
+        merger._explicit_overrides = {}
+        merger._manifest = {}
+
+        with pytest.raises(ValueError):
+            merger._resolve_variable_column("unknown_variable")
+
+    def test_resolve_variable_column_raises_on_conflict(self, merger):
+        merger._explicit_overrides = {}
+        merger._manifest = {
+            "relhum": {"resolved_column": None, "conflict": True, "resolved_columns": ["r", "r2"]}
+        }
+
+        with pytest.raises(ValueError):
+            merger._resolve_variable_column("relhum")

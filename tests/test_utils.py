@@ -39,27 +39,23 @@ class TestUtilities:
         # but let's just test simple behavior
         assert utilities._flatten_list("abc") == ["abc"]
 
-    def test_variable_mapping(self, utilities):
-        mapping = {"T_2M": "temperature", "TOT_PREC": "precipitation"}
-        variables = ["T_2M", "TOT_PREC", "UNKNOWN"]
-        result = utilities._variable_mapping(variables, mapping)
-        assert result == ["temperature", "precipitation", "UNKNOWN"]
-
-    def test_variable_mapping_no_vars(self, utilities):
-        result = utilities._variable_mapping(None, {})
-        assert result == []
-
-    def test_extract_additional_pattern_match(self, utilities):
-        # Matches _digits_letters.csv
-        # Note: variable name must NOT contain numbers as per current regex [a-zA-Z_]+
-        filename = "icon_123_TEMP.csv"
-        result = utilities._extract_additional_pattern(filename)
-        assert result == 123
-
-    def test_extract_additional_pattern_no_match(self, utilities):
-        filename = "simple_file.csv"
-        result = utilities._extract_additional_pattern(filename)
-        assert result is None
+    @pytest.mark.parametrize("filename,expected", [
+        (
+            "icon-d2_germany_regular-lat-lon_pressure-level_2024010100_004_1000_relhum.csv",
+            (4, 1000)
+        ),
+        (
+            "icon-d2_germany_regular-lat-lon_single-level_2024010100_000_t_2m.csv",
+            (0, None)
+        ),
+        (
+            "icon-d2_germany_regular-lat-lon_time-invariant_2024010100_hsurf.csv",
+            (None, None)
+        ),
+        ("simple_file.csv", (None, None)),
+    ])
+    def test_parse_timestep_and_level(self, utilities, filename, expected):
+        assert utilities._parse_timestep_and_level(filename) == expected
 
 
 class TestDataFrameOperator:
@@ -122,19 +118,17 @@ class TestDataFrameOperator:
         pd.testing.assert_frame_equal(df, read_df)
 
     def test_validate_columns_exist_success(self, df_op):
-        df = pd.DataFrame({'lat': [1, 2], 'lon': [3, 4], 'temp': [20, 21]})
+        df = pd.DataFrame({'latitude': [1, 2], 'longitude': [3, 4], 'temperature': [20, 21]})
         required = {'latitude', 'longitude'}
-        mapping = {'latitude': 'lat', 'longitude': 'lon', 'temperature': 'temp'}
-        
-        result = df_op._validate_columns_exist(df, required, 'temperature', mapping)
+
+        result = df_op._validate_columns_exist(df, required, 'temperature')
         assert result is True
 
     def test_validate_columns_exist_missing(self, df_op):
-        df = pd.DataFrame({'lat': [1, 2], 'lon': [3, 4]})
+        df = pd.DataFrame({'latitude': [1, 2], 'longitude': [3, 4]})
         required = {'latitude', 'longitude'}
-        mapping = {'latitude': 'lat', 'longitude': 'lon', 'temperature': 'temp'}
-        
-        result = df_op._validate_columns_exist(df, required, 'temperature', mapping)
+
+        result = df_op._validate_columns_exist(df, required, 'temperature')
         assert result is False
 
     def test_filter_by_coordinates(self, df_op):

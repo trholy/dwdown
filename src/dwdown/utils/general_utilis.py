@@ -1,3 +1,4 @@
+import os
 import re
 
 
@@ -50,35 +51,37 @@ class Utilities:
             raise TypeError(f"Expected a list or string, but got: {type(obj)}")
 
     @staticmethod
-    def _variable_mapping(
-            variables: list[str],
-            mapping_dictionary: dict[str, str]
-    ) -> list[str]:
+    def _parse_timestep_and_level(filename: str) -> tuple[int | None, int | None]:
         """
-        Maps variables to their corresponding values in the mapping dictionary.
-         If a variable is not found in the dictionary, it remains unchanged.
+        Parses the DWD timestep/level tokens out of a filename, anchored
+         on locating the 3-digit zero-padded timestep token (the "_NNN_"
+         convention produced by DateHandler._format_timesteps). The
+         level, when present, is the digit token immediately following
+         the timestep (e.g. the "1000" in "..._004_1000_relhum.csv").
+         Time-invariant/static fields (e.g. HSURF, SOILTYP) carry no
+         timestep token at all, and single/surface-level fields (e.g.
+         T_2M) carry a timestep but no level.
 
-        :param variables: List of variable names to map.
-        :param mapping_dictionary: Dictionary mapping variable names to their values.
-        :return: List of mapped variable names.
-        """
-        if isinstance(variables, list):
-            return [mapping_dictionary.get(var, var) for var in variables]
-        return []
+        A level is only ever read once a timestep has actually been
+         found, so a file with no timestep (whose run token sits right
+         before the variable name instead) never has that run token
+         misread as a level.
 
-    @staticmethod
-    def _extract_additional_pattern(filename: str) -> int | None:
+        :param filename: The filename to parse (path or basename accepted).
+        :return: (timestep, level) tuple, each None if not present.
         """
-        Extracts a numeric pattern from a filename that matches the pattern
-         "_{digits}_" before the variable name.
+        tokens = os.path.basename(filename).split("_")
+        timestep_index = next(
+            (i for i, token in enumerate(tokens) if re.fullmatch(r"\d{3}", token)),
+            None
+        )
+        if timestep_index is None:
+            return None, None
 
-        :param filename: The filename to extract the pattern from.
-        :return: The extracted numeric pattern as an integer, or None
-         if no pattern is found.
-        """
-        # Matches "_{digits}_" before variable name
-        match = re.search(r"_(\d+)_([a-zA-Z_]+)\.csv$", filename)
-        if match:
-            pattern = match.group(1)  # Extract the numeric pattern
-            return int(pattern)
-        return None
+        timestep = int(tokens[timestep_index])
+        level = None
+        level_index = timestep_index + 1
+        if level_index < len(tokens) and re.fullmatch(r"\d+", tokens[level_index]):
+            level = int(tokens[level_index])
+
+        return timestep, level

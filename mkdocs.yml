@@ -4,8 +4,6 @@ theme:
 
 nav:
   - Home: index.md
-  - Data Module:
-      - MappingStore: data/MappingStore.md
   - Download Module:
       - ForecastDownloader: download/ForecastDownloader.md
       - OSDownloader: download/OSDownloader.md

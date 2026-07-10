@@ -24,12 +24,11 @@ DataFrameOperator(log_handler: LogHandler)
 _validate_columns_exist(
     df: pd.DataFrame,
     required_columns: set[str],
-    variable: str,
-    mapping_dictionary: dict[str, str]
+    variable: str
 ) -> bool
 ```
 
-Validates that the required columns exist in the DataFrame after applying the mapping dictionary.
+Validates that the required columns and the variable column exist in the DataFrame.
 
 #### Parameters
 
@@ -39,13 +38,34 @@ Validates that the required columns exist in the DataFrame after applying the ma
   - Set of required column names.
 - `variable` : `str`
   - Variable column name to check.
-- `mapping_dictionary` : `dict[str, str]`
-  - Dictionary to map column names.
 
 #### Returns
 
 - `bool`
   - True if all required columns exist, False otherwise.
+
+#### `_validate_grid_identity`
+
+```python
+_validate_grid_identity(
+    frames: dict[str, pd.DataFrame],
+    round_decimals: int | None = None
+) -> tuple[bool, dict[str, frozenset]]
+```
+
+Validates that all given DataFrames share the identical (latitude, longitude) grid. Used by `DataMerger.merge_variables()` before joining several independently-built variable timeseries on an exact `(latitude, longitude, valid_time)` match, so a grid mismatch is surfaced as a warning/error instead of silently producing all-NaN rows.
+
+#### Parameters
+
+- `frames` : `dict[str, pd.DataFrame]`
+  - Mapping of variable name to its DataFrame.
+- `round_decimals` : `int | None`, default=`None`
+  - Optional decimal precision for tolerating float noise in coordinates. None means exact comparison.
+
+#### Returns
+
+- `tuple[bool, dict[str, frozenset]]`
+  - Tuple of (True if all grids match, per-variable grid signatures).
 
 #### `_filter_dataframe`
 

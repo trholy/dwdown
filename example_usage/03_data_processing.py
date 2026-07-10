@@ -29,13 +29,6 @@ variables = [
     'smi',
 ]
 
-# Mapping from DWD variable names to CF-convention names
-mapping_dictionary = {
-    'aswdifd_s': 'ASWDIFD_S',
-    'relhum': 'r',
-    'smi': 'SMI',
-}
-
 # Per-variable level filter: only keep files whose level is in the given set
 additional_patterns = {
     "relhum": [200, 975, 1000],
@@ -46,13 +39,12 @@ additional_patterns = {
 data_editor = DataMerger(
     files_path='csv_files/09/',
     required_columns={'latitude', 'longitude', 'valid_time'},
-    join_method='inner',
-    mapping_dictionary=mapping_dictionary,
+    join_method='outer',
     additional_patterns=additional_patterns,
 )
 
 df = data_editor.merge(
-    time_step=0,
+    time_step=list(range(1)),
     variables=variables
 )
 print("Processed DataFrame:", df)

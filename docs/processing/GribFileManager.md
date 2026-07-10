@@ -5,6 +5,8 @@
 
 The `GribFileManager` class handles the decompression of BZ2 files and the conversion of GRIB2 files to CSV format. It supports geographic filtering during conversion and manages file paths for extraction and conversion.
 
+While converting, it also discovers and records the real GRIB2/CSV column name for each DWD filename-token variable (e.g. `relhum` → `r`) into a process-wide manifest at `{converted_files_path}/_variable_mapping_manifest.json` (`manifest_path` attribute). This manifest is the ground-truth source `DataMerger` reads to resolve variable names - there is no static hardcoded mapping table.
+
 ### Constructor
 
 ```python
@@ -112,6 +114,21 @@ Reads a GRIB file into a DataFrame and optionally applies geographic filtering.
   - Starting longitude for filtering.
 - `end_lon` : `float | None`
   - Ending longitude for filtering.
+
+#### `_record_variable_mapping`
+
+```python
+_record_variable_mapping(csv_file_path: str, grib_data) -> None
+```
+
+Records the DWD filename-token -> real GRIB2 column name mapping discovered while converting a single file into the process-wide, human-readable manifest at `{converted_files_path}/_variable_mapping_manifest.json`. Called automatically by `_grib_to_df()` after each conversion. If a variable's downloaded files resolve to more than one distinct column across runs, the manifest entry is flagged with `conflict: true` and `DataMerger` will raise unless an explicit `mapping_dictionary` override is supplied for it.
+
+#### Parameters
+
+- `csv_file_path` : `str`
+  - Path to the CSV just written.
+- `grib_data`
+  - The `xr.Dataset` opened via cfgrib for this file.
 
 #### `get_filenames`
 

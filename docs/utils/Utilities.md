@@ -3,7 +3,7 @@
 
 ### Overview
 
-The `Utilities` class provides general utility methods, such as converting objects to lists and variable mapping.
+The `Utilities` class provides general utility methods, such as converting objects to lists and extracting patterns from filenames.
 
 ### Constructor
 
@@ -53,42 +53,21 @@ Flattens a list of lists or a string into a single list.
 - `list`
   - Flattened list.
 
-#### `_variable_mapping`
+#### `_parse_timestep_and_level`
 
 ```python
 @staticmethod
-_variable_mapping(variables: list[str], mapping_dictionary: dict[str, str]) -> list[str]
+_parse_timestep_and_level(filename: str) -> tuple[int | None, int | None]
 ```
 
-Maps variables to their corresponding values in the mapping dictionary.
-
-#### Parameters
-
-- `variables` : `list[str]`
-  - List of variable names to map.
-- `mapping_dictionary` : `dict[str, str]`
-  - Dictionary mapping variable names to their values.
-
-#### Returns
-
-- `list[str]`
-  - List of mapped variable names.
-
-#### `_extract_additional_pattern`
-
-```python
-@staticmethod
-_extract_additional_pattern(filename: str) -> int | None
-```
-
-Extracts a numeric pattern from a filename that matches the pattern "_{digits}_" before the variable name.
+Parses the DWD timestep/level tokens out of a filename, anchored on locating the 3-digit zero-padded timestep token (the "_NNN_" convention produced by `DateHandler._format_timesteps`). The level, when present, is the digit token immediately following the timestep. A level is only ever read once a timestep has actually been found, so a file with no timestep (e.g. a time-invariant field like HSURF/SOILTYP) never has its run token misread as a level.
 
 #### Parameters
 
 - `filename` : `str`
-  - The filename to extract the pattern from.
+  - The filename to parse (path or basename accepted).
 
 #### Returns
 
-- `int | None`
-  - The extracted numeric pattern as an integer, or None if no pattern is found.
+- `tuple[int | None, int | None]`
+  - `(timestep, level)` tuple, each `None` if not present in the filename.
