@@ -150,6 +150,93 @@ def test_get_links_mosmix_l_merges_remote_file_sizes_across_stations(downloader)
     }
 
 
+@responses.activate
+def test_get_links_alphanumeric_station_id_not_padded(downloader):
+    # Alphanumeric MOSMIX_L station IDs must not get a spurious leading zero.
+    station_id = "M552"
+    station_url = f"{TEST_URL_BASE}MOSMIX_L/single_stations/{station_id}/kml/"
+
+    sample_html = f'''
+    <html><body><pre>
+    <a href="MOSMIX_L_2026013015_{station_id}.kmz">file1.kmz</a>
+    </pre></body></html>
+    '''
+    responses.add(responses.GET, station_url, body=sample_html, status=200)
+
+    downloader._filehandler._simple_filename_filter.side_effect = lambda filenames, **kwargs: filenames
+
+    links = downloader.get_links(station_ids=[station_id])
+
+    assert len(links) == 1
+    assert f"{station_url}MOSMIX_L_2026013015_{station_id}.kmz" in links
+
+
+@responses.activate
+def test_get_links_numeric_short_id_still_padded(downloader):
+    # Short numeric station IDs are still zero-padded to width 5.
+    station_id = "1766"
+    padded_id = "01766"
+    station_url = f"{TEST_URL_BASE}MOSMIX_L/single_stations/{padded_id}/kml/"
+
+    sample_html = f'''
+    <html><body><pre>
+    <a href="MOSMIX_L_2026013015_{padded_id}.kmz">file1.kmz</a>
+    </pre></body></html>
+    '''
+    responses.add(responses.GET, station_url, body=sample_html, status=200)
+
+    downloader._filehandler._simple_filename_filter.side_effect = lambda filenames, **kwargs: filenames
+
+    links = downloader.get_links(station_ids=[station_id])
+
+    assert len(links) == 1
+    assert f"{station_url}MOSMIX_L_2026013015_{padded_id}.kmz" in links
+
+
+@responses.activate
+def test_get_links_five_char_ids_unchanged(downloader):
+    # 5-char IDs (numeric or alphanumeric) pass through unchanged.
+    for station_id in ["10384", "P0299"]:
+        station_url = f"{TEST_URL_BASE}MOSMIX_L/single_stations/{station_id}/kml/"
+        sample_html = f'''
+        <html><body><pre>
+        <a href="MOSMIX_L_2026013015_{station_id}.kmz">file1.kmz</a>
+        </pre></body></html>
+        '''
+        responses.add(responses.GET, station_url, body=sample_html, status=200)
+
+    downloader._filehandler._simple_filename_filter.side_effect = lambda filenames, **kwargs: filenames
+
+    links = downloader.get_links(station_ids=["10384", "P0299"])
+
+    assert len(links) == 2
+    assert any("10384" in link for link in links)
+    assert any("P0299" in link for link in links)
+
+
+@responses.activate
+def test_get_links_mixed_alphanumeric_and_numeric_batch(downloader):
+    # Regression guard: one alphanumeric + one numeric ID in the same call.
+    station_ids = ["M552", "10384"]
+
+    for padded_id in station_ids:
+        station_url = f"{TEST_URL_BASE}MOSMIX_L/single_stations/{padded_id}/kml/"
+        sample_html = f'''
+        <html><body><pre>
+        <a href="MOSMIX_L_2026013015_{padded_id}.kmz">file1.kmz</a>
+        </pre></body></html>
+        '''
+        responses.add(responses.GET, station_url, body=sample_html, status=200)
+
+    downloader._filehandler._simple_filename_filter.side_effect = lambda filenames, **kwargs: filenames
+
+    links = downloader.get_links(station_ids=station_ids)
+
+    assert len(links) == 2
+    assert any("M552" in link for link in links)
+    assert any("10384" in link for link in links)
+
+
 def test_download_file_size_mismatch_marks_corrupted(downloader, tmp_path):
     mock_link = "http://example.com/data.kmz"
     downloader.download_links = [mock_link]

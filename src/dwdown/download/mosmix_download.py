@@ -172,7 +172,10 @@ class MOSMIXDownloader:
         if self.mosmix_type == "MOSMIX_L" and station_ids:
              # For MOSMIX_L with station IDs, we look into single_stations/{id}/kml/
 
-             padded_ids = [str(sid).zfill(5) for sid in station_ids]
+             padded_ids = [
+                 str(sid).zfill(5) if str(sid).isdigit() else str(sid)
+                 for sid in station_ids
+             ]
              for pid in padded_ids:
                  # Construct URL for this station
                  station_url = urljoin(self._base_url, f"single_stations/{pid}/kml/")
