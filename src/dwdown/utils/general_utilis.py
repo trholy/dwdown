@@ -57,7 +57,7 @@ class Utilities:
          on locating the 3-digit zero-padded timestep token (the "_NNN_"
          convention produced by DateHandler._format_timesteps). The
          level, when present, is the digit token immediately following
-         the timestep (e.g. the "1000" in "..._004_1000_relhum.csv").
+         the timestep (e.g. the "1000" in "..._004_1000_relhum.parquet").
          Time-invariant/static fields (e.g. HSURF, SOILTYP) carry no
          timestep token at all, and single/surface-level fields (e.g.
          T_2M) carry a timestep but no level.

@@ -1,6 +1,6 @@
 import os
 
-import pandas as pd
+import polars as pl
 
 from dwdown.utils.date_time_utilis import DateHandler
 from dwdown.utils.df_utilis import DataFrameOperator
@@ -20,8 +20,6 @@ class DataMerger:
             manifest_path: str | None = None,
             required_columns: set[str] | None = None,
             log_files_path: str | None = None,
-            sep: str = ',',
-            index_col: str | None = None
     ):
         """
         Initializes the DataEditor with necessary parameters.
@@ -37,8 +35,6 @@ class DataMerger:
          "_variable_mapping_manifest.json".
         :param required_columns: Set of required columns in the dataframes (optional).
         :param log_files_path: Path to the directory for log files (optional).
-        :param sep: Separator used in CSV files (default is ',').
-        :param index_col: Column to use as the index in dataframes (optional).
         """
         self.files_path = os.path.normpath(files_path or "converted_files")
         self.log_files_path = os.path.normpath(log_files_path or "log_files")
@@ -55,7 +51,7 @@ class DataMerger:
             log_to_file=True
         )
         self._logger = self._loghandler.get_logger()
-        
+
         self._datehandler = DateHandler(log_handler=self._loghandler)
 
         # Initialize FileHandler
@@ -72,8 +68,6 @@ class DataMerger:
             'latitude', 'longitude', 'valid_time'
         }
         self._join_method = join_method or 'outer'
-        self._index_col = index_col
-        self._sep = sep
 
         # Variable-name resolution: an explicit override always wins; failing
         # that, the dynamic manifest written by GribFileManager (ground truth,
@@ -86,7 +80,7 @@ class DataMerger:
 
         self.additional_patterns = additional_patterns or {}
 
-        self.selected_csv_files = []
+        self.selected_parquet_files = []
 
     def _locate_manifest(self) -> str | None:
         """
@@ -157,17 +151,17 @@ class DataMerger:
                 if self._manifest_source_path else
                 " any variable mapping manifest (none found)."
             )
-            + " Run GribFileManager.get_csv() for this variable first, or"
+            + " Run GribFileManager.get_parquet() for this variable first, or"
               " pass an explicit override."
         )
 
     def _process_dataframe(
             self,
-            df: pd.DataFrame,
+            df: pl.DataFrame,
             variable_mapped: str,
             additional_pattern: str | None = None,
             skip_variable_validation: bool = False
-    ) -> pd.DataFrame | None:
+    ) -> pl.DataFrame | None:
         """
         Processes a DataFrame by validating columns, parsing datetime,
          renaming columns, and filtering the DataFrame.
@@ -188,8 +182,10 @@ class DataMerger:
             self._logger.warning(f"Skipping variable: {variable_mapped}.")
             return None
 
-        df['valid_time'] = self._dataframe_operator._parse_datetime(
-            df['valid_time'], 'valid_time'
+        df = df.with_columns(
+            self._dataframe_operator._parse_datetime(
+                df['valid_time'], 'valid_time'
+            ).alias('valid_time')
         )
 
         if not columns_exist and skip_variable_validation:
@@ -205,7 +201,7 @@ class DataMerger:
                 if additional_pattern else variable_mapped
 
         if variable_name != variable_mapped:
-            df = df.rename(columns={variable_mapped: variable_name})
+            df = df.rename({variable_mapped: variable_name})
 
         return self._dataframe_operator._filter_dataframe(
             df, self._required_columns, variable_name)
@@ -220,14 +216,15 @@ class DataMerger:
             exclude_pattern: list[str] | None,
             skip_time_step_filtering_variables: list[str] | None,
             skip_variable_validation: bool
-    ) -> list[tuple[int | None, pd.DataFrame]] | None:
+    ) -> list[tuple[int | None, pl.DataFrame]] | None:
         """
-        Resolves one variable's CSV files into processed (level, dataframe)
-         pairs: locates its files, filters them by filename/timestep/
-         additional-pattern, resolves its real GRIB column name, then reads
-         and processes each selected file. Shared by `_merge_single_timestep`
-         (a fixed `timesteps`) and `build_variable_timeseries`
-         (`timesteps=None`, the whole native period).
+        Resolves one variable's Parquet files into processed (level,
+         dataframe) pairs: locates its files, filters them by filename/
+         timestep/additional-pattern, resolves its real GRIB column name,
+         then reads and processes each selected file. Shared by
+         `_merge_single_timestep` (a fixed `timesteps`) and
+         `build_variable_timeseries` (`timesteps=None`, the whole native
+         period).
 
         :param variable: DWD filename-token variable name (already lowercased).
         :param timesteps: Timesteps to filter files to, or None to skip
@@ -235,7 +232,7 @@ class DataMerger:
         :param prefix: Prefix for filtering filenames.
         :param suffix: Suffix for filtering filenames.
         :param include_pattern: Patterns to include in filenames.
-        :param exclude_pattern: Patterns to exclude from filenames.
+        :param exclude_pattern: Patterns to exclude in filenames.
         :param skip_time_step_filtering_variables: Variables to skip time step filtering.
         :param skip_variable_validation: If True, use the last column of the
          DataFrame as the variable column.
@@ -243,10 +240,10 @@ class DataMerger:
          files were found or processed for this variable.
         """
         variable_files_path = os.path.normpath(os.path.join(self.files_path, variable))
-        csv_files_path = self._filehandler._search_directory(variable_files_path, ".csv")
+        parquet_files_path = self._filehandler._search_directory(variable_files_path, ".parquet")
 
         filtered_files = self._filehandler._simple_filename_filter(
-            filenames=csv_files_path,
+            filenames=parquet_files_path,
             prefix=prefix,
             suffix=suffix,
             include_pattern=include_pattern,
@@ -264,15 +261,15 @@ class DataMerger:
             return None
 
         selected_files = self._utilities._string_to_list(selected_files)
-        self.selected_csv_files.extend(selected_files)
+        self.selected_parquet_files.extend(selected_files)
 
         variable_mapped = self._resolve_variable_column(variable)
 
         results = []
-        for csv_file in selected_files:
-            _, level = self._utilities._parse_timestep_and_level(csv_file)
+        for parquet_file in selected_files:
+            _, level = self._utilities._parse_timestep_and_level(parquet_file)
 
-            df = self._dataframe_operator._read_df_from_csv(csv_file)
+            df = self._dataframe_operator._read_df_from_parquet(parquet_file)
             if df is None:
                 continue
 
@@ -286,9 +283,9 @@ class DataMerger:
 
     def _reduce_merge(
             self,
-            frames: list[pd.DataFrame],
+            frames: list[pl.DataFrame],
             join_method: str
-    ) -> pd.DataFrame:
+    ) -> pl.DataFrame:
         """
         Folds a list of dataframes into one by repeatedly joining on
          `self._required_columns` with the given join method.
@@ -314,7 +311,7 @@ class DataMerger:
             exclude_pattern: list[str] | None = None,
             skip_time_step_filtering_variables: list[str] | None = None,
             skip_variable_validation: bool = False
-    ) -> pd.DataFrame | None:
+    ) -> pl.DataFrame | None:
         """
         Merges dataframes for one or several time steps.
 
@@ -359,8 +356,8 @@ class DataMerger:
             )
             return None
 
-        combined = pd.concat(per_timestep_frames, ignore_index=True)
-        return self._dataframe_operator._arrange_df(combined).reset_index(drop=True)
+        combined = pl.concat(per_timestep_frames, how="vertical_relaxed")
+        return self._dataframe_operator._arrange_df(combined)
 
     def _merge_single_timestep(
             self,
@@ -372,7 +369,7 @@ class DataMerger:
             exclude_pattern: list[str] | None = None,
             skip_time_step_filtering_variables: list[str] | None = None,
             skip_variable_validation: bool = False
-    ) -> pd.DataFrame | None:
+    ) -> pl.DataFrame | None:
         """
         Merges dataframes for exactly one time step. See `merge()` for the
          public, multi-time-step-aware entry point.
@@ -389,7 +386,7 @@ class DataMerger:
         :return: Merged dataframe or None if no valid dataframes are found.
         """
         dataframe_list = []
-        df_column_len = []
+        df_row_counts = []
 
         variables = self._utilities._string_to_list(variables)
         variables = [variable.lower() for variable in variables]
@@ -420,24 +417,22 @@ class DataMerger:
 
             for _, df in results:
                 dataframe_list.append(df)
-                df_column_len.append(df.shape[0])
+                df_row_counts.append(df.shape[0])
 
         if not dataframe_list:
             self._logger.error("No valid dataframes found. Merging aborted.")
             return None
 
-        if min(df_column_len) != max(df_column_len):
+        if min(df_row_counts) != max(df_row_counts):
             self._logger.info(
                 f"Dataframes have different lengths ranging from "
-                f"{min(df_column_len)} to {max(df_column_len)}. "
+                f"{min(df_row_counts)} to {max(df_row_counts)}. "
                 f"Keep effects of 'join_method' = {self._join_method} in mind!"
             )
 
         merged_df = self._reduce_merge(dataframe_list, self._join_method)
 
-        arranged_df = self._dataframe_operator._arrange_df(merged_df)
-
-        return arranged_df.reset_index(drop=True)
+        return self._dataframe_operator._arrange_df(merged_df)
 
     def build_variable_timeseries(
             self,
@@ -447,7 +442,7 @@ class DataMerger:
             include_pattern: list[str] | None = None,
             exclude_pattern: list[str] | None = None,
             skip_variable_validation: bool = False
-    ) -> pd.DataFrame | None:
+    ) -> pl.DataFrame | None:
         """
         Builds one dataframe spanning a single variable's whole available
          period, across ALL of its own native timesteps (unlike `merge()`,
@@ -482,18 +477,19 @@ class DataMerger:
             self._logger.warning(f"No files found for variable: {variable}. Skipping.")
             return None
 
-        level_groups: dict[int | None, list[pd.DataFrame]] = {}
+        level_groups: dict[int | None, list[pl.DataFrame]] = {}
         for level, df in results:
             level_groups.setdefault(level, []).append(df)
 
         level_frames = []
         for level, frames in level_groups.items():
-            combined = pd.concat(frames, ignore_index=True)
-            before = len(combined)
-            combined = combined.drop_duplicates()
-            if len(combined) != before:
+            combined = pl.concat(frames, how="vertical_relaxed")
+            before = combined.shape[0]
+            combined = combined.unique(maintain_order=False)
+            after = combined.shape[0]
+            if after != before:
                 self._logger.warning(
-                    f"Dropped {before - len(combined)} duplicate row(s) for"
+                    f"Dropped {before - after} duplicate row(s) for"
                     f" variable '{variable}'"
                     + (f", level {level}." if level is not None else ".")
                 )
@@ -501,9 +497,9 @@ class DataMerger:
 
         merged = self._reduce_merge(level_frames, "outer")
 
-        return self._dataframe_operator._arrange_df(merged).reset_index(drop=True)
+        return self._dataframe_operator._arrange_df(merged)
 
-    def _detect_finest_cadence_variable(self, frames: dict[str, pd.DataFrame]) -> str:
+    def _detect_finest_cadence_variable(self, frames: dict[str, pl.DataFrame]) -> str:
         """
         Picks the variable whose real `valid_time` values have the smallest
          median spacing (i.e. the most granular native frequency), pooling
@@ -520,15 +516,20 @@ class DataMerger:
         best_median = None
 
         for name, df in frames.items():
-            diffs = []
-            for _, group in df.groupby(["latitude", "longitude"]):
-                sorted_times = group["valid_time"].sort_values()
-                diffs.extend(sorted_times.diff().dropna().tolist())
+            diffs = (
+                df.sort(['latitude', 'longitude', 'valid_time'])
+                .select(
+                    pl.col('valid_time').diff().over(['latitude', 'longitude']).alias('diff')
+                )
+                .drop_nulls()
+            )
 
-            if not diffs:
+            if diffs.is_empty():
                 continue
 
-            median_diff = pd.Series(diffs).median()
+            median_diff = diffs['diff'].median()
+            if median_diff is None:
+                continue
             if best_median is None or median_diff < best_median:
                 best_median = median_diff
                 best_variable = name
@@ -549,7 +550,7 @@ class DataMerger:
             include_pattern: list[str] | None = None,
             exclude_pattern: list[str] | None = None,
             skip_variable_validation: bool = False
-    ) -> pd.DataFrame | None:
+    ) -> pl.DataFrame | None:
         """
         Merges several variables spanning their whole available period into
          one dataframe, correctly handling variables of different native
@@ -561,7 +562,7 @@ class DataMerger:
          other variable is joined onto that base with an EXACT match on
          (latitude, longitude, valid_time) - never `merge_asof`/nearest/
          backward-fill - so timestamps that don't exactly coincide are left
-         as NaN rather than invented or filled.
+         as null rather than invented or filled.
 
         :param variables: DWD filename-token variables to merge.
         :param base_variable: Optional explicit base/spine variable. If
@@ -572,7 +573,7 @@ class DataMerger:
         :param on_grid_mismatch: "raise" (default) to raise ValueError if
          the variables' grids are not identical, or "warn" to log and
          proceed (safe: the join is exact-match, so non-overlapping points
-         simply become NaN).
+         simply become null).
         :param prefix: Prefix for filtering filenames.
         :param suffix: Suffix for filtering filenames.
         :param include_pattern: Patterns to include in filenames.
@@ -585,7 +586,7 @@ class DataMerger:
         """
         variables = [v.lower() for v in self._utilities._string_to_list(variables)]
 
-        frames: dict[str, pd.DataFrame] = {}
+        frames: dict[str, pl.DataFrame] = {}
         for variable in variables:
             frame = self.build_variable_timeseries(
                 variable,
@@ -616,7 +617,7 @@ class DataMerger:
                 if on_grid_mismatch == "raise":
                     raise ValueError(message)
                 self._logger.warning(
-                    message + " Proceeding: non-overlapping points will be NaN."
+                    message + " Proceeding: non-overlapping points will be null."
                 )
 
         if base_variable is not None:
@@ -640,15 +641,17 @@ class DataMerger:
 
             value_columns = [c for c in frame.columns if c not in self._required_columns]
             if value_columns:
-                matched = merged[value_columns].notna().any(axis=1).sum()
+                matched = merged.select(
+                    pl.any_horizontal([pl.col(c).is_not_null() for c in value_columns])
+                ).to_series().sum()
                 if matched < base_row_count:
                     self._logger.warning(
                         f"{base_row_count - matched} of {base_row_count} row(s) had no"
                         f" exact (latitude, longitude, valid_time) match for variable"
-                        f" '{name}' and are NaN."
+                        f" '{name}' and are null."
                     )
 
-        return self._dataframe_operator._arrange_df(merged).reset_index(drop=True)
+        return self._dataframe_operator._arrange_df(merged)
 
     def _match_filenames_by_patterns(
             self,
@@ -712,5 +715,5 @@ class DataMerger:
 
         """
         self._filehandler._delete_files_safely(
-            self.selected_csv_files, "csv file")
+            self.selected_parquet_files, "parquet file")
         self._filehandler._cleanup_empty_dirs(self.files_path)

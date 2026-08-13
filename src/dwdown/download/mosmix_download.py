@@ -4,7 +4,7 @@ import time
 from urllib.parse import urljoin
 from typing import Literal
 
-import pandas as pd
+import polars as pl
 import requests
 from lxml import html, etree
 
@@ -417,13 +417,13 @@ class MOSMIXDownloader:
     def read_data(
             self,
             zip_files: list[str] | str | None = None,
-            save_as_csv: bool = False
-    ) -> dict[str, pd.DataFrame]:
+            save_as_parquet: bool = False
+    ) -> dict[str, pl.DataFrame]:
         """
-        Reads unpacked KML data into Pandas DataFrames.
-        
+        Reads unpacked KML data into Polars DataFrames.
+
         :param zip_files: Used to identify which folders to look into.
-        :param save_as_csv: If True, save processed DataFrame to CSV.
+        :param save_as_parquet: If True, save processed DataFrame to Parquet.
         """
         
         # Determine folders
@@ -463,11 +463,11 @@ class MOSMIXDownloader:
                              found = True
                              self._logger.info(f"Read data from {file}")
                              
-                             if save_as_csv:
-                                 csv_filename = file.replace('.kml', '.csv')
-                                 output_path = os.path.join(folder_path, csv_filename)
-                                 df.to_csv(output_path, sep=";")
-                                 self._logger.info(f"Saved CSV to {output_path}")
+                             if save_as_parquet:
+                                 parquet_filename = file.replace('.kml', '.parquet')
+                                 output_path = os.path.join(folder_path, parquet_filename)
+                                 df.write_parquet(output_path)
+                                 self._logger.info(f"Saved Parquet to {output_path}")
                                  
                      except Exception as e:
                          self._logger.error(f"Failed to read KML {file_path}: {e}")
@@ -477,7 +477,7 @@ class MOSMIXDownloader:
                  
         return results
 
-    def _parse_kml(self, file_path: str) -> pd.DataFrame | None:
+    def _parse_kml(self, file_path: str) -> pl.DataFrame | None:
         """
         Parses a DWD MOSMIX KML file.
         """
@@ -546,11 +546,14 @@ class MOSMIXDownloader:
                 return None
                 
             # Convert to DataFrame
-            long_df = pd.DataFrame(data_list)
-            
+            long_df = pl.DataFrame(data_list)
+
             # Index: Station, Time. Columns: Parameter
-            df = long_df.pivot_table(index=['Station', 'Time'], columns='Parameter', values='Value')
-            
+            df = long_df.pivot(
+                on='Parameter', index=['Station', 'Time'], values='Value',
+                aggregate_function='mean'
+            )
+
             return df
 
         except Exception as e:

@@ -4,6 +4,8 @@ import os
 import shutil
 from datetime import datetime, timezone
 
+import numpy as np
+import polars as pl
 import xarray as xr
 
 from dwdown.utils.date_time_utilis import DateHandler, TimeHandler
@@ -100,15 +102,45 @@ class GribFileManager:
         :param file_path: Path to the decompressed file.
         :return: Path to the converted file.
         """
-        csv_file_path = file_path.replace(
+        parquet_file_path = file_path.replace(
             self.extracted_files_path, self.converted_files_path
         )
-        csv_file_path = csv_file_path.replace('.grib2', '.csv')
-        csv_file_path = os.path.normpath(csv_file_path)
+        parquet_file_path = parquet_file_path.replace('.grib2', '.parquet')
+        parquet_file_path = os.path.normpath(parquet_file_path)
 
-        self._filehandler._ensure_directory_exists(os.path.dirname(csv_file_path))
+        self._filehandler._ensure_directory_exists(os.path.dirname(parquet_file_path))
 
-        return csv_file_path
+        return parquet_file_path
+
+    @staticmethod
+    def _grib_dataset_to_polars(grib_data: xr.Dataset) -> pl.DataFrame:
+        """
+        Flattens an xarray Dataset (as opened by cfgrib) into a polars
+         DataFrame, broadcasting every coordinate/data variable to the full
+         grid shape and ravelling it - equivalent to
+         ``grib_data.to_dataframe().reset_index()`` but without building a
+         pandas MultiIndex over the full cross product of dims, which is the
+         dominant cost of that call on large grids.
+
+        :param grib_data: The xr.Dataset opened via cfgrib for one file.
+        :return: A flat polars DataFrame, one row per (dims...) combination.
+        """
+        dims = list(grib_data.dims)
+        shape = tuple(grib_data.sizes[d] for d in dims)
+
+        def _broadcast(var: xr.DataArray) -> np.ndarray:
+            reshape_shape = tuple(
+                grib_data.sizes[d] if d in var.dims else 1 for d in dims
+            )
+            return np.broadcast_to(var.values.reshape(reshape_shape), shape)
+
+        columns = {}
+        for name, coord in grib_data.coords.items():
+            columns[str(name)] = _broadcast(coord).ravel()
+        for name, var in grib_data.data_vars.items():
+            columns[str(name)] = _broadcast(var).ravel()
+
+        return pl.DataFrame(columns)
 
     def _decompress_files(self, file_path: str) -> str:
         """
@@ -145,7 +177,7 @@ class GribFileManager:
             )
             raise
 
-    def _record_variable_mapping(self, csv_file_path: str, grib_data) -> None:
+    def _record_variable_mapping(self, parquet_file_path: str, grib_data) -> None:
         """
         Records the DWD filename-token -> real GRIB2 column name mapping
          discovered while converting a single file into the process-wide,
@@ -158,17 +190,17 @@ class GribFileManager:
          discovered dynamically per conversion rather than guessed from a
          hardcoded table.
 
-        :param csv_file_path: Path to the CSV just written.
+        :param parquet_file_path: Path to the Parquet file just written.
         :param grib_data: The xr.Dataset opened via cfgrib for this file.
         """
         try:
-            variable_dir = os.path.dirname(csv_file_path)
+            variable_dir = os.path.dirname(parquet_file_path)
             variable = os.path.basename(variable_dir)
             run_dir = os.path.relpath(
                 os.path.dirname(variable_dir), self.converted_files_path
             )
             run = None if run_dir in (".", "") else run_dir
-            filename = os.path.basename(csv_file_path)
+            filename = os.path.basename(parquet_file_path)
 
             resolved_columns = sorted(str(v) for v in grib_data.data_vars)
             if not resolved_columns:
@@ -202,7 +234,7 @@ class GribFileManager:
             save_manifest(self.manifest_path, manifest)
         except Exception as e:
             self._logger.error(
-                f"Error recording variable mapping for {csv_file_path}: {e}"
+                f"Error recording variable mapping for {parquet_file_path}: {e}"
             )
 
     def _grib_to_df(
@@ -225,14 +257,14 @@ class GribFileManager:
         :param start_lon: Starting longitude for filtering.
         :param end_lon: Ending longitude for filtering.
         """
-        csv_file_path = self._get_conversion_path(file_path)
+        parquet_file_path = self._get_conversion_path(file_path)
 
         try:
-            if not os.path.exists(csv_file_path):
+            if not os.path.exists(parquet_file_path):
                 grib_data = xr.open_dataset(file_path, engine='cfgrib')
-                df = grib_data.to_dataframe().reset_index()
+                df = self._grib_dataset_to_polars(grib_data)
 
-                self._record_variable_mapping(csv_file_path, grib_data)
+                self._record_variable_mapping(parquet_file_path, grib_data)
 
                 if apply_geo_filtering:
                     required_columns = {'latitude', 'longitude'}
@@ -248,9 +280,9 @@ class GribFileManager:
                         start_lat, end_lat,
                         start_lon, end_lon
                     )
-                self._dataframe_operator._save_as_csv(df, csv_file_path)
+                self._dataframe_operator._save_as_parquet(df, parquet_file_path)
 
-                self.converted_files.append(csv_file_path)
+                self.converted_files.append(parquet_file_path)
             else:
                 self._logger.info(
                     f"File already exists: {file_path}, skipping converting."
@@ -310,7 +342,7 @@ class GribFileManager:
 
         return filtered_files
 
-    def get_csv(
+    def get_parquet(
             self,
             file_names: list[str],
             apply_geo_filtering: bool = False,
@@ -320,7 +352,7 @@ class GribFileManager:
             end_lon: float | None = None
     ) -> None:
         """
-        Processes files to convert them to CSV.
+        Processes files to convert them to Parquet.
 
         :param file_names: List of file names to process.
         :param apply_geo_filtering: Whether to apply geographic filtering.

@@ -4,7 +4,7 @@ import zipfile
 import time
 from urllib.parse import urljoin
 
-import pandas as pd
+import polars as pl
 import requests
 from lxml import html
 
@@ -416,49 +416,73 @@ class HistoricalDownloader:
                 # Continue with next file
                 continue
 
-    def read_station_description(self) -> pd.DataFrame:
+    def read_station_description(self) -> pl.DataFrame:
         """
         Reads the station description file into a DataFrame.
         Dynamically determines column widths using the separator line.
 
-        :return: A pandas DataFrame containing the station description data.
+        "Stations_id" is kept as a regular (string) column - Polars has no
+         index concept, unlike the previous pandas-based implementation.
+
+        :return: A polars DataFrame containing the station description data.
         :raises Exception: If reading the file fails.
         """
         file_path = os.path.join(
             self.files_path,
             f"{self._station_description_file_name}.txt"
         )
-        
+
         try:
-            # Read first few lines to find separator
-            with open(file_path, 'r', encoding=self._encoding) as f:
-                lines = [f.readline() for _ in range(5)]
-            
+            with open(file_path, encoding=self._encoding) as f:
+                all_lines = f.readlines()
+
+            header_line = all_lines[0]
+
             # Find separator line (usually line 2, index 1)
             separator_line_idx = -1
-            colspecs = 'infer'
-            skiprows = [1]
-            
-            for idx, line in enumerate(lines):
-                 # Look for a line that is mostly dashes
-                 if line.strip() and set(line.strip().replace(' ', '')) == {'-'}:
-                     separator_line_idx = idx
-                     # Calculate colspecs using regex to find ranges of dashes
-                     colspecs = [(m.start(), m.end()) for m in re.finditer(r'-+', line)]
-                     skiprows = [separator_line_idx]
-                     break
-            
-            if separator_line_idx == -1:
-                 self._logger.warning("Could not detect separator line. Defaulting to 'infer'.")
+            colspecs = None
+            for idx, line in enumerate(all_lines[:5]):
+                # Look for a line that is mostly dashes
+                if line.strip() and set(line.strip().replace(' ', '')) == {'-'}:
+                    separator_line_idx = idx
+                    # Calculate colspecs using regex to find ranges of dashes
+                    colspecs = [(m.start(), m.end()) for m in re.finditer(r'-+', line)]
+                    break
 
-            station_description = pd.read_fwf(
-                filepath_or_buffer=file_path,
-                colspecs=colspecs, 
-                skiprows=skiprows,
-                header=0,
-                index_col="Stations_id",
-                encoding=self._encoding,
-                dtype={"Stations_id": str}
+            if separator_line_idx == -1:
+                self._logger.warning(
+                    "Could not detect separator line."
+                    " Falling back to whitespace-delimited parsing."
+                )
+                columns = header_line.split()
+                data_lines = [line for line in all_lines[1:] if line.strip()]
+                rows = [line.split() for line in data_lines]
+            else:
+                columns = [
+                    header_line[start:end].strip() for start, end in colspecs
+                ]
+                data_lines = [
+                    line for i, line in enumerate(all_lines)
+                    if i not in (0, separator_line_idx) and line.strip()
+                ]
+                rows = [
+                    [line[start:end].strip() for start, end in colspecs]
+                    for line in data_lines
+                ]
+
+            data = {
+                column: [row[i] if i < len(row) else None for row in rows]
+                for i, column in enumerate(columns)
+            }
+
+            station_description = pl.DataFrame(data, schema={c: pl.Utf8 for c in columns})
+            numeric_columns = [c for c in columns if c != "Stations_id"]
+            station_description = station_description.with_columns(
+                [
+                    pl.col(c).str.strip_chars().cast(pl.Float64, strict=False)
+                    for c in numeric_columns
+                ]
+                + [pl.col("Stations_id").str.strip_chars()]
             )
             return station_description
         except Exception as e:
@@ -468,18 +492,18 @@ class HistoricalDownloader:
     def read_data(
             self,
             zip_files: list[str] | str | None = None,
-            save_as_csv: bool = False
-    ) -> dict[str, pd.DataFrame]:
+            save_as_parquet: bool = False
+    ) -> dict[str, pl.DataFrame]:
         """
-        Reads the unpacked station data into pandas DataFrames.
+        Reads the unpacked station data into polars DataFrames.
 
         :param zip_files: List of zip files (or single file) to process.
          If None, checks folders for all files encountered in
          self.download_links or scans extracted_files_path if
          download_links is empty.
-        :param save_as_csv: If True, saves each DataFrame to a CSV file
-         (same name as source, replaced extension).
-        :return: A dictionary mapping filenames to pandas DataFrames.
+        :param save_as_parquet: If True, saves each DataFrame to a Parquet
+         file (same name as source, replaced extension).
+        :return: A dictionary mapping filenames to polars DataFrames.
         """
         # Determine folders to check
         if zip_files is None:
@@ -519,32 +543,39 @@ class HistoricalDownloader:
                     file_path = os.path.join(folder_path, file)
                     try:
                         # Read csv
-                        df = pd.read_csv(
+                        df = pl.read_csv(
                             file_path,
-                            sep=";",
-                            na_values="-999",
-                            skipinitialspace=True
+                            separator=";",
+                            null_values=["-999"],
                         )
-                        
+
+                        # Strip whitespace from column names
+                        df = df.rename({c: c.strip() for c in df.columns})
                         # Clean up
                         if 'eor' in df.columns:
-                            df = df.drop(columns=['eor'])
-                        # Strip whitespace from column names
-                        df.columns = df.columns.str.strip()
-                        
+                            df = df.drop('eor')
+                        # Strip whitespace from string values (skipinitialspace equivalent)
+                        str_columns = [
+                            c for c, dtype in df.schema.items() if dtype == pl.Utf8
+                        ]
+                        if str_columns:
+                            df = df.with_columns(
+                                [pl.col(c).str.strip_chars() for c in str_columns]
+                            )
+
                         results[file] = df
                         found = True
                         self._logger.info(f"Read data from {file}")
 
-                        if save_as_csv:
-                             csv_filename = file.replace('.txt', '.csv')
+                        if save_as_parquet:
+                             parquet_filename = file.replace('.txt', '.parquet')
                              # Save in the same folder as the source text file
-                             output_path = os.path.join(folder_path, csv_filename)
+                             output_path = os.path.join(folder_path, parquet_filename)
                              try:
-                                 df.to_csv(output_path, index=True, sep=";")
+                                 df.write_parquet(output_path)
                                  self._logger.info(f"Data saved to {output_path}")
                              except Exception as e:
-                                 self._logger.error(f"Failed to save CSV to {output_path}: {e}")
+                                 self._logger.error(f"Failed to save Parquet to {output_path}: {e}")
                         break
                     except Exception as e:
                         self._logger.error(f"Failed to read {file_path}: {e}")

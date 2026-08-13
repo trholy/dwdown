@@ -3,13 +3,18 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-import pandas as pd
+import polars as pl
 
 if TYPE_CHECKING:
     from dwdown.utils.log_handling import LogHandler
 
 
 class DataFrameOperator:
+    # pandas "outer"/"inner"/... join_method names map onto polars'
+    # `JoinStrategy` names ("outer" -> "full"), so callers can keep passing
+    # the familiar pandas vocabulary.
+    _JOIN_METHOD_MAP = {"outer": "full"}
+
     def __init__(self, log_handler: LogHandler):
         """
         Initializes the DataFrameOperator.
@@ -19,7 +24,7 @@ class DataFrameOperator:
 
     def _validate_columns_exist(
             self,
-            df: pd.DataFrame,
+            df: pl.DataFrame,
             required_columns: set[str],
             variable: str
     ) -> bool:
@@ -44,10 +49,10 @@ class DataFrameOperator:
 
     @staticmethod
     def _filter_dataframe(
-            df: pd.DataFrame,
+            df: pl.DataFrame,
             required_columns: set[str],
             variable: str
-    ) -> pd.DataFrame:
+    ) -> pl.DataFrame:
         """
         Filters the DataFrame to include only the required columns and the variable column.
 
@@ -57,31 +62,33 @@ class DataFrameOperator:
         :return: Filtered DataFrame.
         """
         selected_columns = [*list(required_columns), variable]
-        return df[selected_columns]
+        return df.select(selected_columns)
 
     def _parse_datetime(
             self,
-            series: pd.Series,
+            series: pl.Series,
             column: str
-    ) -> pd.Series:
+    ) -> pl.Series:
         """
-        Parses a Series to datetime format, coercing errors to NaT.
+        Parses a Series to datetime format, coercing errors to null.
 
         :param series: Series to parse.
         :param column: Column name for logging purposes.
-        :return: Parsed Series with datetime format.
+        :return: Parsed Series with datetime dtype.
         """
         try:
-            parsed_series = pd.to_datetime(series, errors='coerce')
-            invalid_dates = parsed_series.isna().sum()
+            original_nulls = series.null_count()
+            if series.dtype == pl.Utf8:
+                parsed_series = series.str.to_datetime(strict=False)
+            else:
+                parsed_series = series.cast(pl.Datetime, strict=False)
+
+            invalid_dates = parsed_series.null_count() - original_nulls
             if invalid_dates > 0:
                 self._logger.warning(
                     f"{invalid_dates} invalid '{column}'"
-                    f" entries were coerced to NaT."
+                    f" entries were coerced to null."
                 )
-        except ValueError as e:
-            self._logger.error(f"ValueError while parsing '{column}': {e}")
-            parsed_series = series  # Return the original series if parsing fails
         except Exception as e:
             self._logger.error(f"Unexpected error while parsing '{column}': {e}")
             parsed_series = series  # Return the original series if parsing fails
@@ -90,12 +97,12 @@ class DataFrameOperator:
 
     def _filter_by_coordinates(
             self,
-            df: pd.DataFrame,
+            df: pl.DataFrame,
             start_lat: float | None,
             end_lat: float | None,
             start_lon: float | None,
             end_lon: float | None
-    ) -> pd.DataFrame:
+    ) -> pl.DataFrame:
         """
         Filters a DataFrame by geographic coordinates.
 
@@ -113,20 +120,18 @@ class DataFrameOperator:
             )
             return df
 
-        filtered_df = df[
-            (df['latitude'].between(start_lat, end_lat)) &
-            (df['longitude'].between(start_lon, end_lon))
-        ]
-
-        return filtered_df
+        return df.filter(
+            pl.col('latitude').is_between(start_lat, end_lat) &
+            pl.col('longitude').is_between(start_lon, end_lon)
+        )
 
     def _merge_dataframes(
             self,
-            df1: pd.DataFrame,
-            df2: pd.DataFrame,
+            df1: pl.DataFrame,
+            df2: pl.DataFrame,
             merge_on: set[str],
             join_method: str
-    ) -> pd.DataFrame:
+    ) -> pl.DataFrame:
         """
         Merges two DataFrames on specified columns.
 
@@ -138,10 +143,10 @@ class DataFrameOperator:
         :return: Merged DataFrame.
         """
         # Validate input types
-        if not isinstance(df1, pd.DataFrame):
-            raise TypeError("df1 must be a pandas DataFrame.")
-        if not isinstance(df2, pd.DataFrame):
-            raise TypeError("df2 must be a pandas DataFrame.")
+        if not isinstance(df1, pl.DataFrame):
+            raise TypeError("df1 must be a polars DataFrame.")
+        if not isinstance(df2, pl.DataFrame):
+            raise TypeError("df2 must be a polars DataFrame.")
         if not isinstance(merge_on, set):
             raise TypeError("merge_on must be a set of column names.")
         if not isinstance(join_method, str):
@@ -159,6 +164,8 @@ class DataFrameOperator:
             )
             return df1
 
+        polars_join_method = self._JOIN_METHOD_MAP.get(join_method, join_method)
+
         # Log the merge operation details
         self._logger.info(
             "Merging dataframes on columns: %s using method: %s",
@@ -166,8 +173,8 @@ class DataFrameOperator:
         )
 
         try:
-            merged_df = df1.merge(
-                df2, on=list(common_columns), how=join_method
+            merged_df = df1.join(
+                df2, on=list(common_columns), how=polars_join_method, coalesce=True
             )
         except Exception as e:
             self._logger.error(
@@ -184,7 +191,7 @@ class DataFrameOperator:
 
     @staticmethod
     def _grid_signature(
-            df: pd.DataFrame,
+            df: pl.DataFrame,
             round_decimals: int | None = None
     ) -> frozenset:
         """
@@ -197,13 +204,17 @@ class DataFrameOperator:
          separately-decoded GRIB2 sources. None means exact comparison.
         :return: A frozenset of (latitude, longitude) tuples.
         """
-        lat = df['latitude'].round(round_decimals) if round_decimals is not None else df['latitude']
-        lon = df['longitude'].round(round_decimals) if round_decimals is not None else df['longitude']
-        return frozenset(zip(lat, lon))
+        if round_decimals is not None:
+            lat = df['latitude'].round(round_decimals)
+            lon = df['longitude'].round(round_decimals)
+        else:
+            lat = df['latitude']
+            lon = df['longitude']
+        return frozenset(zip(lat.to_list(), lon.to_list()))
 
     def _validate_grid_identity(
             self,
-            frames: dict[str, pd.DataFrame],
+            frames: dict[str, pl.DataFrame],
             round_decimals: int | None = None
     ) -> tuple[bool, dict[str, frozenset]]:
         """
@@ -233,60 +244,52 @@ class DataFrameOperator:
         return all_match, signatures
 
     @staticmethod
-    def _arrange_df(df: pd.DataFrame) -> pd.DataFrame:
+    def _arrange_df(df: pl.DataFrame) -> pl.DataFrame:
         """
         Sorts and arranges the DataFrame columns.
 
         :param df: DataFrame to arrange.
         :return: Arranged DataFrame.
         """
-        df = df.sort_values(by=['latitude', 'longitude', 'valid_time'])
+        df = df.sort(['latitude', 'longitude', 'valid_time'])
 
         desired_order = ['valid_time', 'latitude', 'longitude']
         other_cols = [col for col in df.columns if col not in desired_order]
 
-        return df[desired_order + other_cols]
+        return df.select(desired_order + other_cols)
 
-    def _read_df_from_csv(
+    def _read_df_from_parquet(
             self,
-            csv_file: str,
-            index_col: str | None = None,
-            sep: str = ','
-    ) -> pd.DataFrame | None:
+            parquet_file: str
+    ) -> pl.DataFrame | None:
         """
-        Reads a CSV file into a DataFrame.
+        Reads a Parquet file into a DataFrame.
 
-        :param csv_file: Path to the CSV file.
-        :param index_col: Column to set as the index.
-        :param sep: Separator used in the CSV file (default is ',').
+        :param parquet_file: Path to the Parquet file.
         :return: DataFrame if successful, None otherwise.
         """
         try:
-            return pd.read_csv(csv_file, sep=sep, index_col=index_col)
+            return pl.read_parquet(parquet_file)
         except FileNotFoundError:
-            self._logger.error(f"File not found: {csv_file}", exc_info=True)
-        except pd.errors.EmptyDataError:
-            self._logger.error(f"File is empty: {csv_file}", exc_info=True)
+            self._logger.error(f"File not found: {parquet_file}", exc_info=True)
         except Exception as e:
             self._logger.error(
-                f"Error reading file {csv_file}: {e}", exc_info=True)
+                f"Error reading file {parquet_file}: {e}", exc_info=True)
         return None
 
-    def _save_as_csv(
+    def _save_as_parquet(
             self,
-            df: pd.DataFrame,
-            file_path: str,
-            index: bool = False
+            df: pl.DataFrame,
+            file_path: str
     ) -> None:
         """
-        Saves a DataFrame as a CSV file.
+        Saves a DataFrame as a Parquet file.
 
         :param df: DataFrame to save.
-        :param file_path: Path to save the CSV file.
-        :param index: Whether to include the index in the CSV file.
+        :param file_path: Path to save the Parquet file.
         """
         try:
-            df.to_csv(file_path, index=index)
-            self._logger.info(f"Saved CSV file: {os.path.basename(file_path)}")
+            df.write_parquet(file_path)
+            self._logger.info(f"Saved Parquet file: {os.path.basename(file_path)}")
         except Exception as e:
-            self._logger.error(f"Error saving CSV file: {e}")
+            self._logger.error(f"Error saving Parquet file: {e}")
