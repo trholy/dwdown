@@ -2,7 +2,7 @@ import hashlib
 import logging
 from unittest.mock import MagicMock
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from dwdown.utils.df_utilis import DataFrameOperator
@@ -71,7 +71,7 @@ class TestDataFrameOperator:
         return DataFrameOperator(log_handler=mock_log_handler)
 
     def test_filter_dataframe_columns(self, df_op):
-        df = pd.DataFrame({
+        df = pl.DataFrame({
             'A': [1, 2],
             'B': [3, 4],
             'val': [10, 20]
@@ -82,16 +82,16 @@ class TestDataFrameOperator:
         assert set(result.columns) == {'A', 'B', 'val'}
 
     def test_parse_datetime(self, df_op):
-        series = pd.Series(['2023-01-01', 'invalid', '2023-01-02'])
+        series = pl.Series('date_col', ['2023-01-01', 'invalid', '2023-01-02'])
         result = df_op._parse_datetime(series, 'date_col')
-        assert pd.notna(result[0])
-        assert pd.isna(result[1])
-        assert pd.notna(result[2])
+        assert not result[0] is None
+        assert result[1] is None
+        assert not result[2] is None
 
     def test_arrange_df(self, df_op):
         # arrange_df sorts by ['latitude', 'longitude', 'valid_time']
         # so these must exist
-        df = pd.DataFrame({
+        df = pl.DataFrame({
             'C': [1], 'A': [2], 'B': [3],
             'latitude': [50], 'longitude': [10], 'valid_time': [100]
         })
@@ -104,80 +104,80 @@ class TestDataFrameOperator:
         assert 'A' in result.columns
         assert list(result.columns[:3]) == ['valid_time', 'latitude', 'longitude']
 
-    def test_save_and_read_csv(self, df_op, tmp_path):
-        df = pd.DataFrame({'col1': [1, 2], 'col2': [3, 4]})
-        csv_file = tmp_path / "test.csv"
-        
+    def test_save_and_read_parquet(self, df_op, tmp_path):
+        df = pl.DataFrame({'col1': [1, 2], 'col2': [3, 4]})
+        parquet_file = tmp_path / "test.parquet"
+
         # Test Save
-        df_op._save_as_csv(df, str(csv_file))
-        assert csv_file.exists()
-        
+        df_op._save_as_parquet(df, str(parquet_file))
+        assert parquet_file.exists()
+
         # Test Read
-        read_df = df_op._read_df_from_csv(str(csv_file))
+        read_df = df_op._read_df_from_parquet(str(parquet_file))
         assert read_df is not None
-        pd.testing.assert_frame_equal(df, read_df)
+        assert df.equals(read_df)
 
     def test_validate_columns_exist_success(self, df_op):
-        df = pd.DataFrame({'latitude': [1, 2], 'longitude': [3, 4], 'temperature': [20, 21]})
+        df = pl.DataFrame({'latitude': [1, 2], 'longitude': [3, 4], 'temperature': [20, 21]})
         required = {'latitude', 'longitude'}
 
         result = df_op._validate_columns_exist(df, required, 'temperature')
         assert result is True
 
     def test_validate_columns_exist_missing(self, df_op):
-        df = pd.DataFrame({'latitude': [1, 2], 'longitude': [3, 4]})
+        df = pl.DataFrame({'latitude': [1, 2], 'longitude': [3, 4]})
         required = {'latitude', 'longitude'}
 
         result = df_op._validate_columns_exist(df, required, 'temperature')
         assert result is False
 
     def test_filter_by_coordinates(self, df_op):
-        df = pd.DataFrame({
+        df = pl.DataFrame({
             'latitude': [10, 20, 30, 40, 50],
             'longitude': [5, 15, 25, 35, 45],
             'value': [1, 2, 3, 4, 5]
         })
-        
+
         result = df_op._filter_by_coordinates(df, 15, 35, 10, 40)
-        
+
         assert len(result) == 2
         assert result['latitude'].min() >= 15
         assert result['latitude'].max() <= 35
 
     def test_filter_by_coordinates_no_coords(self, df_op):
-        df = pd.DataFrame({
+        df = pl.DataFrame({
             'latitude': [10, 20, 30],
             'longitude': [5, 15, 25],
             'value': [1, 2, 3]
         })
-        
+
         result = df_op._filter_by_coordinates(df, None, None, None, None)
-        
-        pd.testing.assert_frame_equal(result, df)
+
+        assert result.equals(df)
 
     def test_merge_dataframes(self, df_op):
-        df1 = pd.DataFrame({
+        df1 = pl.DataFrame({
             'time': [1, 2, 3],
             'temp': [20, 21, 22]
         })
-        df2 = pd.DataFrame({
+        df2 = pl.DataFrame({
             'time': [1, 2, 3],
             'humidity': [60, 65, 70]
         })
-        
+
         result = df_op._merge_dataframes(df1, df2, {'time'}, 'inner')
-        
+
         assert 'temp' in result.columns
         assert 'humidity' in result.columns
         assert len(result) == 3
 
     def test_merge_dataframes_no_common_columns(self, df_op):
-        df1 = pd.DataFrame({'a': [1, 2]})
-        df2 = pd.DataFrame({'b': [3, 4]})
-        
+        df1 = pl.DataFrame({'a': [1, 2]})
+        df2 = pl.DataFrame({'b': [3, 4]})
+
         result = df_op._merge_dataframes(df1, df2, {'time'}, 'inner')
-        
-        pd.testing.assert_frame_equal(result, df1)
+
+        assert result.equals(df1)
 
 
 class TestOSHandler:

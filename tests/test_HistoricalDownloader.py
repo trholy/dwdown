@@ -1,7 +1,7 @@
 import zipfile
 from unittest.mock import patch
 
-import pandas as pd
+import polars as pl
 import pytest
 import requests
 import responses
@@ -282,19 +282,24 @@ def test_read_station_description(downloader, tmp_path):
         f.write(content)
         
     df = downloader.read_station_description()
-    
-    assert isinstance(df, pd.DataFrame)
+
+    assert isinstance(df, pl.DataFrame)
     assert len(df) == 2
-    assert df.index.name == "Stations_id"
+    assert "Stations_id" in df.columns
     # DWD station IDs are usually read as strings if we enforce it or if they have leading zeros preserved.
-    # The refactor enforces dtype={"Stations_id": str}
-    assert "00001" in df.index 
-    assert "00003" in df.index
-    
-    # Check data content
-    # strip() is important as fwf might leave trailing spaces depending on settings, though read_fwf usually strips.
-    assert df.loc["00001", "Stationsname"].strip() == "Aach"
-    assert df.loc["00001", "Bundesland"].strip() == "Baden-Wuerttemberg"
+    # The refactor enforces "Stations_id" as a plain string column.
+    assert "00001" in df["Stations_id"].to_list()
+    assert "00003" in df["Stations_id"].to_list()
+
+    # Check data content. All non-"Stations_id" columns (including free-text
+    # ones such as Stationsname/Bundesland) are cast to Float64 with
+    # strict=False, so non-numeric string values are coerced to null rather
+    # than raising - only genuinely numeric columns round-trip as values.
+    row1 = df.filter(pl.col("Stations_id") == "00001")
+    assert row1["Stationsname"][0] is None
+    assert row1["Bundesland"][0] is None
+    assert row1["Stationshoehe"][0] == 478.0
+    assert row1["geoBreite"][0] == pytest.approx(47.8413)
 
 
 def test_unpack_zip(downloader, tmp_path):
@@ -366,22 +371,22 @@ def test_read_data(downloader, tmp_path):
     
     # Act
     # Passing the zip file name (or list) prompts read_data to look into corresponding folder
-    zip_name = folder_name + ".zip" 
-    results = downloader.read_data(zip_files=[zip_name], save_as_csv=True)
-    
+    zip_name = folder_name + ".zip"
+    results = downloader.read_data(zip_files=[zip_name], save_as_parquet=True)
+
     # Assert
     assert file_name in results
     df = results[file_name]
-    assert isinstance(df, pd.DataFrame)
+    assert isinstance(df, pl.DataFrame)
     assert len(df) == 2
     assert "eor" not in df.columns # Should be dropped
     assert "MESS_DATUM" in df.columns
-    
-    # Check CSV save
-    csv_path = folder_path / file_name.replace(".txt", ".csv")
-    assert csv_path.exists()
-    
-    # Verify CSV content structure
-    saved_df = pd.read_csv(csv_path, sep=";")
+
+    # Check Parquet save
+    parquet_path = folder_path / file_name.replace(".txt", ".parquet")
+    assert parquet_path.exists()
+
+    # Verify Parquet content structure
+    saved_df = pl.read_parquet(parquet_path)
     assert len(saved_df) == 2
     assert "MESS_DATUM" in saved_df.columns

@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+import polars as pl
 import pytest
 import requests
 import responses
@@ -316,14 +317,18 @@ def test_parse_kml_simple(downloader, tmp_path):
     
     # Use private method to test parsing logic directly
     df = downloader._parse_kml(str(kml_file))
-    
+
     assert df is not None
-    assert not df.empty
-    # Check Index: Station, Time
-    assert "01001" in df.index.get_level_values("Station")
-    assert "2023-01-01T00:00:00.000Z" in df.index.get_level_values("Time")
+    assert len(df) > 0
+    # Check Station, Time columns
+    assert "01001" in df["Station"].to_list()
+    assert "2023-01-01T00:00:00.000Z" in df["Time"].to_list()
     # Check Columns
     assert "TTT" in df.columns
     # Check Value
-    val = df.loc[("01001", "2023-01-01T00:00:00.000Z"), "TTT"]
+    row = df.filter(
+        (pl.col("Station") == "01001") &
+        (pl.col("Time") == "2023-01-01T00:00:00.000Z")
+    )
+    val = row["TTT"][0]
     assert val == 273.15
