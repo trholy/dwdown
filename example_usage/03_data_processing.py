@@ -5,14 +5,14 @@ from dwdown.processing import DataMerger, GribFileManager
 processor = GribFileManager(
     files_path="download_files",          # Directory containing .bz2/.grib2 files
     extracted_files_path="extracted_files",
-    converted_files_path="csv_files",
+    converted_files_path="parquet_files",
 )
 
 # Retrieve downloaded filenames
 file_names = processor.get_filenames()
 
-# Decompress BZ2, convert GRIB2 to CSV, and optionally apply a geographic bounding box
-processor.get_csv(
+# Decompress BZ2, convert GRIB2 to Parquet, and optionally apply a geographic bounding box
+processor.get_parquet(
     file_names=file_names,
     apply_geo_filtering=True,
     start_lat=50.840,
@@ -37,7 +37,7 @@ additional_patterns = {
 
 # Initialize DataMerger
 data_editor = DataMerger(
-    files_path='csv_files/09/',
+    files_path='parquet_files/09/',
     required_columns={'latitude', 'longitude', 'valid_time'},
     join_method='outer',
     additional_patterns=additional_patterns,
@@ -49,4 +49,4 @@ df = data_editor.merge(
 )
 print("Processed DataFrame:", df)
 
-df.to_csv('processed_dataframe.csv')
+df.write_parquet('processed_dataframe.parquet')

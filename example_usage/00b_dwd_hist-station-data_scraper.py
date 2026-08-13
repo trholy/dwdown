@@ -41,5 +41,5 @@ print("Download might be corrupted:", scraper.corrupted_files)
 scraper.extract(unpack_hist_data_only=True, check_for_existence=True)
 
 # Read and save data as CSV
-df = scraper.read_data(save_as_csv=True)
+df = scraper.read_data(save_as_parquet=True)
 print(df)

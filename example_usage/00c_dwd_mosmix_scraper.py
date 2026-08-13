@@ -36,7 +36,7 @@ print("Download might be corrupted:", scraper.corrupted_files)
 scraper.extract(check_for_existence=True)
 
 # Read KML data into DataFrames
-data = scraper.read_data(save_as_csv=True)
+data = scraper.read_data(save_as_parquet=True)
 
 if data:
     for filename, df in data.items():
