@@ -25,7 +25,8 @@ setup(
     install_requires=[
         "lxml>=5.3.0",
         "minio>=7.2.15",
-        "pandas>=2.2.3",
+        "polars>=1.9.0",
+        "pyarrow>=17.0.0",
         "requests>=2.32.4",
         "xarray>=2024.7.0",
         "urllib3>=2.3.0",
