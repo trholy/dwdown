@@ -50,3 +50,6 @@ coverage.xml
 *.bak
 .DS_Store
 Thumbs.db
+
+# Claude
+CLAUDE.md
