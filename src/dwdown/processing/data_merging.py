@@ -506,8 +506,15 @@ class DataMerger:
     def _detect_finest_cadence_variable(self, frames: dict[str, pd.DataFrame]) -> str:
         """
         Picks the variable whose real `valid_time` values have the smallest
-         median spacing (i.e. the most granular native frequency), pooling
-         timestamp diffs across all (latitude, longitude) groups.
+         minimum spacing (i.e. the most granular native frequency it ever
+         reports at), pooling timestamp diffs across all (latitude, longitude)
+         groups.
+
+        The minimum (not median) interval is used because DWD NWP models
+         commonly switch cadence partway through a run (e.g. ICON-D2 emits
+         15-minute steps early on, then hourly for the rest) — a pooled
+         median would be dominated by the longer tail and mask the variable's
+         finest resolution.
 
         A variable with fewer than 2 distinct timestamps anywhere (e.g. a
          time-invariant field) is never chosen unless it is the only
@@ -517,7 +524,7 @@ class DataMerger:
         :return: The name of the finest-cadence variable.
         """
         best_variable = None
-        best_median = None
+        best_min = None
 
         for name, df in frames.items():
             diffs = []
@@ -528,9 +535,9 @@ class DataMerger:
             if not diffs:
                 continue
 
-            median_diff = pd.Series(diffs).median()
-            if best_median is None or median_diff < best_median:
-                best_median = median_diff
+            min_diff = min(diffs)
+            if best_min is None or min_diff < best_min:
+                best_min = min_diff
                 best_variable = name
 
         if best_variable is None:

@@ -284,3 +284,48 @@ class TestDataMerger:
 
         with pytest.raises(ValueError):
             merger._resolve_variable_column("relhum")
+
+    def test_detect_finest_cadence_variable_picks_15min_over_hourly(self, merger):
+        # icon-d2-style variable: 15-min steps for the first hour, then a
+        # long hourly tail - the tail dominates a pooled *median*, which is
+        # exactly the bug: relhum's true finest cadence (15min) must still
+        # win over t_2m's constant hourly cadence.
+        fine_times = pd.to_datetime(
+            ['2023-01-01 00:00', '2023-01-01 00:15', '2023-01-01 00:30', '2023-01-01 00:45']
+        ).append(pd.date_range('2023-01-01 01:00', periods=48, freq='h'))
+        fine_df = pd.DataFrame({
+            'latitude': [50] * len(fine_times),
+            'longitude': [10] * len(fine_times),
+            'valid_time': fine_times,
+        })
+
+        coarse_times = pd.date_range('2023-01-01 00:00', periods=49, freq='h')
+        coarse_df = pd.DataFrame({
+            'latitude': [50] * len(coarse_times),
+            'longitude': [10] * len(coarse_times),
+            'valid_time': coarse_times,
+        })
+
+        frames = {'t_2m': coarse_df, 'relhum': fine_df}
+
+        assert merger._detect_finest_cadence_variable(frames) == 'relhum'
+
+    def test_detect_finest_cadence_variable_order_independent(self, merger):
+        fine_times = pd.to_datetime(
+            ['2023-01-01 00:00', '2023-01-01 00:15', '2023-01-01 00:30', '2023-01-01 00:45']
+        ).append(pd.date_range('2023-01-01 01:00', periods=48, freq='h'))
+        fine_df = pd.DataFrame({
+            'latitude': [50] * len(fine_times),
+            'longitude': [10] * len(fine_times),
+            'valid_time': fine_times,
+        })
+        coarse_times = pd.date_range('2023-01-01 00:00', periods=49, freq='h')
+        coarse_df = pd.DataFrame({
+            'latitude': [50] * len(coarse_times),
+            'longitude': [10] * len(coarse_times),
+            'valid_time': coarse_times,
+        })
+
+        # Coarse variable listed first - should still lose to the finer one.
+        frames = {'t_2m': coarse_df, 'relhum': fine_df}
+        assert merger._detect_finest_cadence_variable(frames) == 'relhum'
