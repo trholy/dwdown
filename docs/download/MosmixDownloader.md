@@ -176,20 +176,20 @@ Unpacks downloaded `.kmz` files to `.kml`.
 ```python
 read_data(
     zip_files: list[str] | str | None = None,
-    save_as_csv: bool = False
-) -> dict[str, pd.DataFrame]
+    save_as_parquet: bool = False
+) -> dict[str, pl.DataFrame]
 ```
 
-Reads unpacked KML data into Pandas DataFrames.
+Reads unpacked KML data into polars DataFrames.
 
 #### Parameters
 
 - `zip_files` : `list[str] | str | None`, default=`None`
   - Used to identify which folders to look into.
-- `save_as_csv` : `bool`, default=`False`
-  - If `True`, save processed DataFrame to CSV.
+- `save_as_parquet` : `bool`, default=`False`
+  - If `True`, save processed DataFrame to Parquet.
 
 #### Returns
 
-- `dict[str, pd.DataFrame]`
+- `dict[str, pl.DataFrame]`
   - A dictionary where keys are filenames and values are corresponding DataFrames.

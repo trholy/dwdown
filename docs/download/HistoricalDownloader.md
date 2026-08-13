@@ -3,7 +3,7 @@
 
 ### Overview
 
-The `HistoricalDownloader` class is responsible for downloading historical climate data from the DWD (Deutscher Wetterdienst) Open Data server. It supports filtering by station IDs and filename patterns, and includes features for downloading station descriptions, unpacking zip files, and reading data into pandas DataFrames.
+The `HistoricalDownloader` class is responsible for downloading historical climate data from the DWD (Deutscher Wetterdienst) Open Data server. It supports filtering by station IDs and filename patterns, and includes features for downloading station descriptions, unpacking zip files, and reading data into polars DataFrames.
 
 ### Constructor
 
@@ -197,35 +197,35 @@ Unpacks downloaded zip files.
 #### `read_station_description`
 
 ```python
-read_station_description() -> pd.DataFrame
+read_station_description() -> pl.DataFrame
 ```
 
 Reads the station description file into a DataFrame. Dynamically determines column widths using the separator line.
 
 #### Returns
 
-- `pd.DataFrame`
-  - A pandas DataFrame containing the station description data.
+- `pl.DataFrame`
+  - A polars DataFrame containing the station description data. `Stations_id` is a regular string column - polars has no index concept, unlike the previous pandas-based implementation.
 
 #### `read_data`
 
 ```python
 read_data(
     zip_files: list[str] | str | None = None,
-    save_as_csv: bool = False
-) -> dict[str, pd.DataFrame]
+    save_as_parquet: bool = False
+) -> dict[str, pl.DataFrame]
 ```
 
-Reads the unpacked station data into pandas DataFrames.
+Reads the unpacked station data into polars DataFrames.
 
 #### Parameters
 
 - `zip_files` : `list[str] | str | None`, default=`None`
   - List of zip files (or single file) to process. If None, checks folders for all files encountered in `self.download_links` or scans `extracted_files_path` if `download_links` is empty.
-- `save_as_csv` : `bool`, default=`False`
-  - If True, saves each DataFrame to a CSV file (same name as source, replaced extension).
+- `save_as_parquet` : `bool`, default=`False`
+  - If True, saves each DataFrame to a Parquet file (same name as source, replaced extension).
 
 #### Returns
 
-- `dict[str, pd.DataFrame]`
-  - A dictionary mapping filenames to pandas DataFrames.
+- `dict[str, pl.DataFrame]`
+  - A dictionary mapping filenames to polars DataFrames.

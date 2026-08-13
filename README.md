@@ -9,8 +9,8 @@
 - **MOSMIXDownloader**: Download MOSMIX point-forecast files (MOSMIX_L, MOSMIX_S, MOSMIX-SNOW_S); post-download file size is verified against the DWD-reported size.
 - **OSUploader**: Upload files to S3-compatible / MinIO object storage with parallel workers and S3-compatible ETag integrity verification (size pre-check + composite hash).
 - **OSDownloader**: Download files from an S3-compatible / [MinIO](https://github.com/minio/minio) object storage with parallel workers and S3-compatible ETag integrity verification (size pre-check + composite hash).
-- **GribFileManager**: Decompress BZ2 archives and convert GRIB2 files to CSV format.
-- **DataMerger**: Filter and merge CSV dataframes across variables and levels.
+- **GribFileManager**: Decompress BZ2 archives and convert GRIB2 files to Parquet format.
+- **DataMerger**: Filter and merge Parquet dataframes across variables and levels.
 - **Notifier**: Receive status messages for downloads, uploads, and errors via a [Gotify server](https://github.com/gotify).
 - **Logging**: Automatically write per-run log files for downloaded, failed, and corrupted file lists.
 - **Parallel processing**: Download and upload files in parallel with configurable worker counts; file processing is not - feel free to implement. ;)
@@ -76,8 +76,8 @@ print("Download might be corrupted:", scraper.corrupted_files)
 # Unpack ZIP files
 scraper.extract(unpack_hist_data_only=True, check_for_existence=True)
 
-# Read and save data as CSV
-df = scraper.read_data(save_as_csv=True)
+# Read and save data as Parquet
+df = scraper.read_data(save_as_parquet=True)
 print(df)
 ```
 
@@ -124,7 +124,7 @@ print("Download might be corrupted:", scraper.corrupted_files)
 scraper.extract(check_for_existence=True)
 
 # Read KML data into DataFrames
-data = scraper.read_data(save_as_csv=True)
+data = scraper.read_data(save_as_parquet=True)
 
 if data:
     for filename, df in data.items():
@@ -239,7 +239,7 @@ print("Download might be corrupted:", minio_downloader.corrupted_files)
 
 ### GribFileManager & DataMerger
 
-`GribFileManager` handles decompression and conversion of GRIB2 files. `DataMerger` merges and filters the resulting CSV dataframes across variables and levels.
+`GribFileManager` handles decompression and conversion of GRIB2 files. `DataMerger` merges and filters the resulting Parquet dataframes across variables and levels.
 
 ```python
 from dwdown.processing import DataMerger, GribFileManager
@@ -249,14 +249,14 @@ from dwdown.processing import DataMerger, GribFileManager
 processor = GribFileManager(
     files_path="download_files",          # Directory containing .bz2/.grib2 files
     extracted_files_path="extracted_files",
-    converted_files_path="csv_files",
+    converted_files_path="parquet_files",
 )
 
 # Retrieve downloaded filenames
 file_names = processor.get_filenames()
 
-# Decompress BZ2, convert GRIB2 to CSV, and optionally apply a geographic bounding box
-processor.get_csv(
+# Decompress BZ2, convert GRIB2 to Parquet, and optionally apply a geographic bounding box
+processor.get_parquet(
     file_names=file_names,
     apply_geo_filtering=True,
     start_lat=50.840,
@@ -283,7 +283,7 @@ additional_patterns = {
 # from the variable mapping manifest GribFileManager wrote during
 # conversion - no mapping_dictionary needed unless you want to override it.
 data_editor = DataMerger(
-    files_path='csv_files/09/',
+    files_path='parquet_files/09/',
     required_columns={'latitude', 'longitude', 'valid_time'},
     join_method='outer',
     additional_patterns=additional_patterns,
@@ -295,7 +295,7 @@ df = data_editor.merge(
 )
 print("Processed DataFrame:", df)
 
-df.to_csv('processed_dataframe.csv')
+df.write_parquet('processed_dataframe.parquet')
 ```
 
 ### Notifier

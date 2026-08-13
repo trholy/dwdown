@@ -3,9 +3,9 @@
 
 ### Overview
 
-The `DataMerger` class is responsible for processing and merging CSV files. It handles column validation, datetime parsing, filtering, and merging of DataFrames based on specified criteria.
+The `DataMerger` class is responsible for processing and merging Parquet files. It handles column validation, datetime parsing, filtering, and merging of DataFrames based on specified criteria.
 
-Variable-name resolution (mapping a DWD filename token like `relhum` to its real GRIB2/CSV column, e.g. `r`) has two sources, in precedence order: (1) an explicit `mapping_dictionary` override, and (2) the variable mapping manifest written by `GribFileManager` during GRIB→CSV conversion (`_variable_mapping_manifest.json`). There is no static/hardcoded fallback table - a variable that is in neither source raises `ValueError` when it's needed. The manifest is located automatically by searching `files_path` and its ancestor directories, or an explicit path can be passed via `manifest_path`.
+Variable-name resolution (mapping a DWD filename token like `relhum` to its real GRIB2/Parquet column, e.g. `r`) has two sources, in precedence order: (1) an explicit `mapping_dictionary` override, and (2) the variable mapping manifest written by `GribFileManager` during GRIB→Parquet conversion (`_variable_mapping_manifest.json`). There is no static/hardcoded fallback table - a variable that is in neither source raises `ValueError` when it's needed. The manifest is located automatically by searching `files_path` and its ancestor directories, or an explicit path can be passed via `manifest_path`.
 
 ### Constructor
 
@@ -18,8 +18,6 @@ DataMerger(
     manifest_path: str | None = None,
     required_columns: set[str] | None = None,
     log_files_path: str | None = None,
-    sep: str = ',',
-    index_col: str | None = None
 )
 ```
 
@@ -28,7 +26,7 @@ DataMerger(
 - `files_path` : `str`
   - Path to the directory containing input files.
 - `join_method` : `str | None`, default=`None`
-  - Method to use for merging dataframes (default is 'outer').
+  - Method to use for merging dataframes (default is 'outer', mapped to polars' `"full"` join strategy).
 - `additional_patterns` : `dict[str, list[int] | int] | None`, default=`None`
   - Additional patterns for file filtering (optional).
 - `mapping_dictionary` : `dict[str, str] | None`, default=`None`
@@ -39,10 +37,6 @@ DataMerger(
   - Set of required columns in the dataframes (optional).
 - `log_files_path` : `str | None`, default=`None`
   - Path to the directory for log files (optional).
-- `sep` : `str`, default=`,``
-  - Separator used in CSV files.
-- `index_col` : `str | None`, default=`None`
-  - Column to use as the index in dataframes (optional).
 
 ### Methods
 
@@ -50,18 +44,18 @@ DataMerger(
 
 ```python
 _process_dataframe(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     variable_mapped: str,
     additional_pattern: str | None = None,
     skip_variable_validation: bool = False
-) -> pd.DataFrame | None
+) -> pl.DataFrame | None
 ```
 
 Processes a DataFrame by validating columns, parsing datetime, renaming columns, and filtering the DataFrame.
 
 #### Parameters
 
-- `df` : `pd.DataFrame`
+- `df` : `pl.DataFrame`
   - DataFrame to process.
 - `variable_mapped` : `str`
   - Mapped variable name.
@@ -72,7 +66,7 @@ Processes a DataFrame by validating columns, parsing datetime, renaming columns,
 
 #### Returns
 
-- `pd.DataFrame | None`
+- `pl.DataFrame | None`
   - Processed DataFrame or None if validation fails and skipping is not allowed.
 
 #### `merge`
@@ -87,7 +81,7 @@ merge(
     exclude_pattern: list[str] | None = None,
     skip_time_step_filtering_variables: list[str] | None = None,
     skip_variable_validation: bool = False
-) -> pd.DataFrame | None
+) -> pl.DataFrame | None
 ```
 
 Merges dataframes for one or several time steps. A single `time_step` joins all `variables` side-by-side on `(latitude, longitude, valid_time)` for that one time step, exactly as before. Passing a list of time steps instead merges each one independently (same join, per time step) and stacks the resulting rows together - time steps are never joined side-by-side with each other, since they don't share `valid_time`.
@@ -113,7 +107,7 @@ Merges dataframes for one or several time steps. A single `time_step` joins all 
 
 #### Returns
 
-- `pd.DataFrame | None`
+- `pl.DataFrame | None`
   - Merged dataframe, or None if no valid dataframes are found for any of the requested time steps.
 
 #### `build_variable_timeseries`
@@ -126,7 +120,7 @@ build_variable_timeseries(
     include_pattern: list[str] | None = None,
     exclude_pattern: list[str] | None = None,
     skip_variable_validation: bool = False
-) -> pd.DataFrame | None
+) -> pl.DataFrame | None
 ```
 
 Builds one dataframe spanning a single variable's whole available period, across ALL of its own native timesteps (unlike `merge()`, which selects a single `time_step` shared across every requested variable). Files with no timestep token at all (time-invariant fields such as HSURF/SOILTYP) are included unconditionally. If the variable is present at multiple levels for the same timestep (e.g. relhum at 850 hPa and 1000 hPa), each level is kept as its own column (e.g. `r_850`, `r_1000`) rather than being concatenated together.
@@ -148,7 +142,7 @@ Builds one dataframe spanning a single variable's whole available period, across
 
 #### Returns
 
-- `pd.DataFrame | None`
+- `pl.DataFrame | None`
   - A dataframe spanning the variable's whole native period, or None if no data was found.
 
 #### `merge_variables`
@@ -164,7 +158,7 @@ merge_variables(
     include_pattern: list[str] | None = None,
     exclude_pattern: list[str] | None = None,
     skip_variable_validation: bool = False
-) -> pd.DataFrame | None
+) -> pl.DataFrame | None
 ```
 
 Merges several variables spanning their whole available period into one dataframe, correctly handling variables of different native time frequency (e.g. one hourly, one every 15 minutes). The most granular (finest-cadence) variable's full set of real `(latitude, longitude, valid_time)` rows is used as the base/spine of the result, unless `base_variable` is given explicitly. Every other variable is joined onto that base with an EXACT match on `(latitude, longitude, valid_time)` - never `merge_asof`/nearest/backward-fill - so timestamps that don't exactly coincide are left as NaN rather than invented or filled.
@@ -192,7 +186,7 @@ Merges several variables spanning their whole available period into one datafram
 
 #### Returns
 
-- `pd.DataFrame | None`
+- `pl.DataFrame | None`
   - The merged dataframe, or None if no variable had any data.
 
 #### Raises
@@ -206,7 +200,7 @@ Merges several variables spanning their whole available period into one datafram
 _resolve_variable_column(variable: str) -> str
 ```
 
-Resolves the real GRIB2/CSV column name for a DWD filename-token variable. Precedence: (1) explicit `mapping_dictionary` override, (2) the discovered variable mapping manifest. There is no hardcoded static fallback - an unresolvable variable is an error.
+Resolves the real GRIB2/Parquet column name for a DWD filename-token variable. Precedence: (1) explicit `mapping_dictionary` override, (2) the discovered variable mapping manifest. There is no hardcoded static fallback - an unresolvable variable is an error.
 
 #### Parameters
 
@@ -235,20 +229,20 @@ _load_variable_frames(
     exclude_pattern: list[str] | None,
     skip_time_step_filtering_variables: list[str] | None,
     skip_variable_validation: bool
-) -> list[tuple[int | None, pd.DataFrame]] | None
+) -> list[tuple[int | None, pl.DataFrame]] | None
 ```
 
-Resolves one variable's CSV files into processed `(level, dataframe)` pairs: locates its files, filters them by filename/timestep/additional-pattern, resolves its real GRIB column name, then reads and processes each selected file. Shared by `merge()` (a fixed `timesteps`) and `build_variable_timeseries()` (`timesteps=None`, the whole native period).
+Resolves one variable's Parquet files into processed `(level, dataframe)` pairs: locates its files, filters them by filename/timestep/additional-pattern, resolves its real GRIB column name, then reads and processes each selected file. Shared by `merge()` (a fixed `timesteps`) and `build_variable_timeseries()` (`timesteps=None`, the whole native period).
 
 #### Returns
 
-- `list[tuple[int | None, pd.DataFrame]] | None`
+- `list[tuple[int | None, pl.DataFrame]] | None`
   - List of `(level, processed dataframe)` pairs, or None if no files were found or processed for this variable.
 
 #### `_reduce_merge`
 
 ```python
-_reduce_merge(frames: list[pd.DataFrame], join_method: str) -> pd.DataFrame
+_reduce_merge(frames: list[pl.DataFrame], join_method: str) -> pl.DataFrame
 ```
 
 Folds a list of dataframes into one by repeatedly joining on `required_columns` with the given join method. Used by `merge()` and `build_variable_timeseries()`.
@@ -256,7 +250,7 @@ Folds a list of dataframes into one by repeatedly joining on `required_columns` 
 #### `_detect_finest_cadence_variable`
 
 ```python
-_detect_finest_cadence_variable(frames: dict[str, pd.DataFrame]) -> str
+_detect_finest_cadence_variable(frames: dict[str, pl.DataFrame]) -> str
 ```
 
 Picks the variable whose real `valid_time` values have the smallest median spacing (i.e. the most granular native frequency), pooling timestamp diffs across all `(latitude, longitude)` groups. Used by `merge_variables()` to auto-select the base/spine variable when `base_variable` isn't given explicitly.

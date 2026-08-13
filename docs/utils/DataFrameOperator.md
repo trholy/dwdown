@@ -3,7 +3,7 @@
 
 ### Overview
 
-The `DataFrameOperator` class provides utility methods for operating on pandas DataFrames, including validation, filtering, parsing, and merging.
+The `DataFrameOperator` class provides utility methods for operating on polars DataFrames, including validation, filtering, parsing, and merging.
 
 ### Constructor
 
@@ -22,7 +22,7 @@ DataFrameOperator(log_handler: LogHandler)
 
 ```python
 _validate_columns_exist(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     required_columns: set[str],
     variable: str
 ) -> bool
@@ -32,7 +32,7 @@ Validates that the required columns and the variable column exist in the DataFra
 
 #### Parameters
 
-- `df` : `pd.DataFrame`
+- `df` : `pl.DataFrame`
   - DataFrame to validate.
 - `required_columns` : `set[str]`
   - Set of required column names.
@@ -48,7 +48,7 @@ Validates that the required columns and the variable column exist in the DataFra
 
 ```python
 _validate_grid_identity(
-    frames: dict[str, pd.DataFrame],
+    frames: dict[str, pl.DataFrame],
     round_decimals: int | None = None
 ) -> tuple[bool, dict[str, frozenset]]
 ```
@@ -57,7 +57,7 @@ Validates that all given DataFrames share the identical (latitude, longitude) gr
 
 #### Parameters
 
-- `frames` : `dict[str, pd.DataFrame]`
+- `frames` : `dict[str, pl.DataFrame]`
   - Mapping of variable name to its DataFrame.
 - `round_decimals` : `int | None`, default=`None`
   - Optional decimal precision for tolerating float noise in coordinates. None means exact comparison.
@@ -72,17 +72,17 @@ Validates that all given DataFrames share the identical (latitude, longitude) gr
 ```python
 @staticmethod
 _filter_dataframe(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     required_columns: set[str],
     variable: str
-) -> pd.DataFrame
+) -> pl.DataFrame
 ```
 
 Filters the DataFrame to include only the required columns and the variable column.
 
 #### Parameters
 
-- `df` : `pd.DataFrame`
+- `df` : `pl.DataFrame`
   - DataFrame to filter.
 - `required_columns` : `set[str]`
   - Set of required column names.
@@ -91,7 +91,7 @@ Filters the DataFrame to include only the required columns and the variable colu
 
 #### Returns
 
-- `pd.DataFrame`
+- `pl.DataFrame`
   - Filtered DataFrame.
 
 #### `_parse_datetime`
@@ -118,19 +118,19 @@ Parses a Series to datetime format, coercing errors to NaT.
 
 ```python
 _filter_by_coordinates(
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     start_lat: float | None,
     end_lat: float | None,
     start_lon: float | None,
     end_lon: float | None
-) -> pd.DataFrame
+) -> pl.DataFrame
 ```
 
 Filters a DataFrame by geographic coordinates.
 
 #### Parameters
 
-- `df` : `pd.DataFrame`
+- `df` : `pl.DataFrame`
   - DataFrame to filter.
 - `start_lat` : `float | None`
   - Starting latitude.
@@ -143,27 +143,27 @@ Filters a DataFrame by geographic coordinates.
 
 #### Returns
 
-- `pd.DataFrame`
+- `pl.DataFrame`
   - Filtered DataFrame.
 
 #### `_merge_dataframes`
 
 ```python
 _merge_dataframes(
-    df1: pd.DataFrame,
-    df2: pd.DataFrame,
+    df1: pl.DataFrame,
+    df2: pl.DataFrame,
     merge_on: set[str],
     join_method: str
-) -> pd.DataFrame
+) -> pl.DataFrame
 ```
 
 Merges two DataFrames on specified columns.
 
 #### Parameters
 
-- `df1` : `pd.DataFrame`
+- `df1` : `pl.DataFrame`
   - First DataFrame.
-- `df2` : `pd.DataFrame`
+- `df2` : `pl.DataFrame`
   - Second DataFrame.
 - `merge_on` : `set[str]`
   - Set of columns to merge on.
@@ -172,71 +172,62 @@ Merges two DataFrames on specified columns.
 
 #### Returns
 
-- `pd.DataFrame`
+- `pl.DataFrame`
   - Merged DataFrame.
 
 #### `_arrange_df`
 
 ```python
 @staticmethod
-_arrange_df(df: pd.DataFrame) -> pd.DataFrame
+_arrange_df(df: pl.DataFrame) -> pl.DataFrame
 ```
 
 Sorts and arranges the DataFrame columns.
 
 #### Parameters
 
-- `df` : `pd.DataFrame`
+- `df` : `pl.DataFrame`
   - DataFrame to arrange.
 
 #### Returns
 
-- `pd.DataFrame`
+- `pl.DataFrame`
   - Arranged DataFrame.
 
-#### `_read_df_from_csv`
+#### `_read_df_from_parquet`
 
 ```python
-_read_df_from_csv(
-    csv_file: str,
-    index_col: str | None = None,
-    sep: str = ','
-) -> pd.DataFrame | None
+_read_df_from_parquet(
+    parquet_file: str
+) -> pl.DataFrame | None
 ```
 
-Reads a CSV file into a DataFrame.
+Reads a Parquet file into a DataFrame.
 
 #### Parameters
 
-- `csv_file` : `str`
-  - Path to the CSV file.
-- `index_col` : `str | None`, default=`None`
-  - Column to set as the index.
-- `sep` : `str`, default=`,``
-  - Separator used in the CSV file.
+- `parquet_file` : `str`
+  - Path to the Parquet file.
 
 #### Returns
 
-- `pd.DataFrame | None`
+- `pl.DataFrame | None`
   - DataFrame if successful, None otherwise.
 
-#### `_save_as_csv`
+#### `_save_as_parquet`
 
 ```python
-_save_as_csv(
-    df: pd.DataFrame,
-    file_path: str,
-    index: bool = False
+_save_as_parquet(
+    df: pl.DataFrame,
+    file_path: str
 ) -> None
 ```
 
-Saves a DataFrame as a CSV file.
+Saves a DataFrame as a Parquet file.
 
 #### Parameters
 
-- `df` : `pd.DataFrame`
+- `df` : `pl.DataFrame`
   - DataFrame to save.
 - `file_path` : `str`
-  - Path to save the CSV file.
-- `index` : `bool`, default=`False`
-  - Whether to include the index in the CSV file.
+  - Path to save the Parquet file.
