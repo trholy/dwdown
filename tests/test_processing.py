@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import MagicMock, mock_open, patch
 
 import polars as pl
@@ -293,17 +294,23 @@ class TestDataMerger:
         # long hourly tail - the tail dominates a pooled *median*, which is
         # exactly the bug: relhum's true finest cadence (15min) must still
         # win over t_2m's constant hourly cadence.
-        fine_times = pd.to_datetime(
-            ['2023-01-01 00:00', '2023-01-01 00:15', '2023-01-01 00:30', '2023-01-01 00:45']
-        ).append(pd.date_range('2023-01-01 01:00', periods=48, freq='h'))
-        fine_df = pd.DataFrame({
+        fine_head = ['2023-01-01 00:00', '2023-01-01 00:15', '2023-01-01 00:30', '2023-01-01 00:45']
+        fine_times = (
+            pl.Series(fine_head).str.to_datetime(strict=False).to_list()
+            + pl.datetime_range(
+                datetime(2023, 1, 1, 1), datetime(2023, 1, 3, 0), interval='1h', eager=True
+            ).to_list()
+        )
+        fine_df = pl.DataFrame({
             'latitude': [50] * len(fine_times),
             'longitude': [10] * len(fine_times),
             'valid_time': fine_times,
         })
 
-        coarse_times = pd.date_range('2023-01-01 00:00', periods=49, freq='h')
-        coarse_df = pd.DataFrame({
+        coarse_times = pl.datetime_range(
+            datetime(2023, 1, 1, 0), datetime(2023, 1, 3, 0), interval='1h', eager=True
+        ).to_list()
+        coarse_df = pl.DataFrame({
             'latitude': [50] * len(coarse_times),
             'longitude': [10] * len(coarse_times),
             'valid_time': coarse_times,
@@ -314,16 +321,22 @@ class TestDataMerger:
         assert merger._detect_finest_cadence_variable(frames) == 'relhum'
 
     def test_detect_finest_cadence_variable_order_independent(self, merger):
-        fine_times = pd.to_datetime(
-            ['2023-01-01 00:00', '2023-01-01 00:15', '2023-01-01 00:30', '2023-01-01 00:45']
-        ).append(pd.date_range('2023-01-01 01:00', periods=48, freq='h'))
-        fine_df = pd.DataFrame({
+        fine_head = ['2023-01-01 00:00', '2023-01-01 00:15', '2023-01-01 00:30', '2023-01-01 00:45']
+        fine_times = (
+            pl.Series(fine_head).str.to_datetime(strict=False).to_list()
+            + pl.datetime_range(
+                datetime(2023, 1, 1, 1), datetime(2023, 1, 3, 0), interval='1h', eager=True
+            ).to_list()
+        )
+        fine_df = pl.DataFrame({
             'latitude': [50] * len(fine_times),
             'longitude': [10] * len(fine_times),
             'valid_time': fine_times,
         })
-        coarse_times = pd.date_range('2023-01-01 00:00', periods=49, freq='h')
-        coarse_df = pd.DataFrame({
+        coarse_times = pl.datetime_range(
+            datetime(2023, 1, 1, 0), datetime(2023, 1, 3, 0), interval='1h', eager=True
+        ).to_list()
+        coarse_df = pl.DataFrame({
             'latitude': [50] * len(coarse_times),
             'longitude': [10] * len(coarse_times),
             'valid_time': coarse_times,

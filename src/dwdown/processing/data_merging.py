@@ -534,14 +534,9 @@ class DataMerger:
             if diffs.is_empty():
                 continue
 
-            min_diff = min(diffs)
+            min_diff = diffs['diff'].min()
             if best_min is None or min_diff < best_min:
                 best_min = min_diff
-            median_diff = diffs['diff'].median()
-            if median_diff is None:
-                continue
-            if best_median is None or median_diff < best_median:
-                best_median = median_diff
                 best_variable = name
 
         if best_variable is None:
