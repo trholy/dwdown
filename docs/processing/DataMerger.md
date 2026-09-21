@@ -161,7 +161,7 @@ merge_variables(
 ) -> pl.DataFrame | None
 ```
 
-Merges several variables spanning their whole available period into one dataframe, correctly handling variables of different native time frequency (e.g. one hourly, one every 15 minutes). The most granular (finest-cadence) variable's full set of real `(latitude, longitude, valid_time)` rows is used as the base/spine of the result, unless `base_variable` is given explicitly. Every other variable is joined onto that base with an EXACT match on `(latitude, longitude, valid_time)` - never `merge_asof`/nearest/backward-fill - so timestamps that don't exactly coincide are left as NaN rather than invented or filled.
+Merges several variables spanning their whole available period into one dataframe, correctly handling variables of different native time frequency (e.g. one hourly, one every 15 minutes). The most granular (finest-cadence) variable's full set of real `(latitude, longitude, valid_time)` rows is used as the base/spine of the result, unless `base_variable` is given explicitly. Every other variable is joined onto that base with an EXACT match on `(latitude, longitude, valid_time)` - never `merge_asof`/nearest/backward-fill - so timestamps that don't exactly coincide are left as null rather than invented or filled.
 
 #### Parameters
 
@@ -172,7 +172,7 @@ Merges several variables spanning their whole available period into one datafram
 - `grid_round_decimals` : `int | None`, default=`None`
   - Optional decimal precision for tolerating float noise when comparing `(latitude, longitude)` grids across variables. None means exact comparison.
 - `on_grid_mismatch` : `str`, default=`"raise"`
-  - `"raise"` to raise `ValueError` if the variables' grids are not identical, or `"warn"` to log and proceed (safe: the join is exact-match, so non-overlapping points simply become NaN).
+  - `"raise"` to raise `ValueError` if the variables' grids are not identical, or `"warn"` to log and proceed (safe: the join is exact-match, so non-overlapping points simply become null).
 - `prefix` : `str | None`, default=`None`
   - Prefix for filtering filenames.
 - `suffix` : `str | None`, default=`None`
@@ -253,7 +253,7 @@ Folds a list of dataframes into one by repeatedly joining on `required_columns` 
 _detect_finest_cadence_variable(frames: dict[str, pl.DataFrame]) -> str
 ```
 
-Picks the variable whose real `valid_time` values have the smallest median spacing (i.e. the most granular native frequency), pooling timestamp diffs across all `(latitude, longitude)` groups. Used by `merge_variables()` to auto-select the base/spine variable when `base_variable` isn't given explicitly.
+Picks the variable whose real `valid_time` values have the smallest minimum spacing (i.e. the most granular native frequency it ever reports at), pooling timestamp diffs across all `(latitude, longitude)` groups. The minimum (not median) interval is used because DWD NWP models commonly switch cadence partway through a run (e.g. ICON-D2 emits 15-minute steps early on, then hourly for the rest) - a pooled median would be dominated by the longer tail. Used by `merge_variables()` to auto-select the base/spine variable when `base_variable` isn't given explicitly.
 
 #### `_match_filenames_by_patterns`
 

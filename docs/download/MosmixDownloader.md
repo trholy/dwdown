@@ -89,6 +89,8 @@ directory listing separately.
 
 - `station_ids` : `list[str] | None`, default=`None`
   - List of station IDs to filter for. Only relevant for MOSMIX_L if fetching single stations.
+    Purely numeric IDs are zero-padded to 5 digits (e.g. `"1001"` -> `"01001"`); alphanumeric IDs
+    (e.g. `"M552"`) are passed through unchanged, since not all MOSMIX_L station IDs are numeric.
 - `prefix` : `str | None`, default=`None`
   - The prefix that filenames should start with.
 - `suffix` : `str | None`, default=`None`

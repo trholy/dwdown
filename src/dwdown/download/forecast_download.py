@@ -41,7 +41,7 @@ class ForecastDownloader:
         :param base_url: Base URL to fetch data from (following four parameters
          are needed to build full URL).
         :param model: The NWP model name, e.g. icon-d2, icon-eu, ...
-        :param grid: The model grid [regular-lat-lon | icosahedral].
+        :param grid: The model grid ["icosahedral" | "regular"].
         :param forecast_run: The forecast run in the 3-hourly assimilation
          cycle, e.g. 00, 03, 06, ..., 21.
         :param variable: The single-level model fields that should be
@@ -260,8 +260,7 @@ class ForecastDownloader:
         :param skip_time_step_filtering_variables: Variables to skip timestep filtering.
         :param timesteps: Explicit list of integer timesteps to include (e.g.
          ``[0, 1, 2, ..., 78, 81, 84, ..., 180]``). Pass None to skip
-         timestep filtering entirely. Use ``DWDSourceCatalog`` to obtain the
-         server-verified list for a given model and variable.
+         timestep filtering entirely.
         :return: A list of download links that match the specified filters.
         """
         prefix = prefix or self.model

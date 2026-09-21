@@ -383,9 +383,6 @@ notifier.send_notification(
 ├── src
 │   └── dwdown
 │       ├── __init__.py
-│       ├── data
-│       │   ├── __init__.py
-│       │   └── mapping.py
 │       ├── download
 │       │   ├── __init__.py
 │       │   ├── forecast_download.py
@@ -409,15 +406,10 @@ notifier.send_notification(
 │           ├── file_handling.py
 │           ├── general_utilis.py
 │           ├── log_handling.py
+│           ├── manifest_utilis.py
 │           ├── network_handling.py
 │           └── os_handling.py
 └── tests
-    ├── integration
-    │   ├── __init__.py
-    │   ├── test_historical_workflow.py
-    │   ├── test_mosmix_workflow.py
-    │   ├── test_nwp_forecast_workflow.py
-    │   └── test_os_workflow.py
     ├── test_ForecastDownloader.py
     ├── test_HistoricalDownloader.py
     ├── test_MOSMIXDownloader.py
@@ -426,7 +418,6 @@ notifier.send_notification(
     ├── test_date_time_utilis.py
     ├── test_file_handling.py
     ├── test_log_handling.py
-    ├── test_mapping.py
     ├── test_network_handling.py
     ├── test_notifier.py
     ├── test_os_handling.py

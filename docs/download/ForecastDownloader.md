@@ -35,7 +35,7 @@ ForecastDownloader(
 - `model` : `str | None`, default=`None`
   - The NWP model name, e.g., icon-d2, icon-eu.
 - `grid` : `str | None`, default=`None`
-  - The model grid [regular-lat-lon | icosahedral].
+  - The model grid ["icosahedral" | "regular"]. Any other non-`None` value raises `ValueError`.
 - `forecast_run` : `str | None`, default=`None`
   - The forecast run in the 3-hourly assimilation cycle, e.g., 00, 03, 06, ..., 21.
 - `variable` : `str | None`, default=`None`
@@ -191,8 +191,7 @@ post-download integrity verification.
 - `timesteps` : `list[int] | None`, default=`None`
   - Explicit list of integer timesteps to include (e.g.
     `[0, 1, 2, ..., 78, 81, 84, ..., 180]`). Pass `None` to skip timestep
-    filtering entirely. Use `DWDSourceCatalog` to obtain the server-verified
-    list for a given model and variable.
+    filtering entirely.
 
 #### Returns
 

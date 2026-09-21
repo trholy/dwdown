@@ -53,7 +53,7 @@ _validate_grid_identity(
 ) -> tuple[bool, dict[str, frozenset]]
 ```
 
-Validates that all given DataFrames share the identical (latitude, longitude) grid. Used by `DataMerger.merge_variables()` before joining several independently-built variable timeseries on an exact `(latitude, longitude, valid_time)` match, so a grid mismatch is surfaced as a warning/error instead of silently producing all-NaN rows.
+Validates that all given DataFrames share the identical (latitude, longitude) grid. Used by `DataMerger.merge_variables()` before joining several independently-built variable timeseries on an exact `(latitude, longitude, valid_time)` match, so a grid mismatch is surfaced as a warning/error instead of silently producing all-null rows.
 
 #### Parameters
 
@@ -97,21 +97,21 @@ Filters the DataFrame to include only the required columns and the variable colu
 #### `_parse_datetime`
 
 ```python
-_parse_datetime(series: pd.Series, column: str) -> pd.Series
+_parse_datetime(series: pl.Series, column: str) -> pl.Series
 ```
 
-Parses a Series to datetime format, coercing errors to NaT.
+Parses a Series to datetime format, coercing errors to null.
 
 #### Parameters
 
-- `series` : `pd.Series`
+- `series` : `pl.Series`
   - Series to parse.
 - `column` : `str`
   - Column name for logging purposes.
 
 #### Returns
 
-- `pd.Series`
+- `pl.Series`
   - Parsed Series with datetime format.
 
 #### `_filter_by_coordinates`
